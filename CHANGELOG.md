@@ -37,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configuration directories (config, context, completion cache, `~/.kube`
   when the CLI creates it) are created with mode `0700` (#256).
 
+- **Docs site**: Docusaurus packages aligned on 3.10.2 and npm `overrides`
+  for vulnerable transitive build dependencies; `npm audit` reports 0
+  vulnerabilities (was 57 after #260). Building the docs requires
+  Node.js 20.19 or later (#256).
+
 ### Changed
 
 - A custom `baseUrl` or `tokenIssuerUrl` in the configuration must use
