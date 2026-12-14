@@ -6,25 +6,27 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
     name: GoReleaser
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # create the GitHub release and upload assets
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.24.2'
+          go-version-file: 'go.mod'
 
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v6
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: "~> v2"
@@ -40,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout apt repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Arubacloud/apt
           token: ${{ secrets.APT_REPO_GITHUB_TOKEN }}
@@ -50,12 +52,14 @@ jobs:
         run: sudo apt-get install -y reprepro
 
       - name: Import GPG signing key
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
         run: |
-          echo "${{ secrets.APT_SIGNING_KEY }}" | gpg --batch --import
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
           echo "FCE74C4292A6302089B4C98442A7DE3F298D6FB8:6:" | gpg --import-ownertrust
 
       - name: Download .deb packages
-        run: gh release download ${{ github.ref_name }} --repo ${{ github.repository }} --pattern "*.deb" --dir debs/
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern "*.deb" --dir debs/
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -72,5 +76,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
-          git diff --cached --quiet || git commit -m "feat: publish acloud ${{ github.ref_name }}"
+          git diff --cached --quiet || git commit -m "feat: publish acloud ${GITHUB_REF_NAME}"
           git push

@@ -22,6 +22,9 @@ on:
         default: false
         type: boolean
 
+permissions:
+  contents: read
+
 jobs:
   acceptance:
     name: Acceptance tests (${{ inputs.environment }})
@@ -30,15 +33,14 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
-
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
 
       - name: Cache Go modules
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/go-build
@@ -53,23 +55,18 @@ jobs:
       - name: Build CLI
         run: go build -v -o acloud
 
-      - name: Resolve test suite flag
-        id: suite
-        run: |
-          if [ -n "${{ inputs.suite }}" ]; then
-            echo "run_flag=-run ${{ inputs.suite }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "run_flag=" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Print plan (dry-run)
         if: inputs.dry_run == true
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+          SUITE: ${{ inputs.suite }}
         run: |
           echo "=== Dry-run: acceptance test plan ==="
-          echo "Environment : ${{ inputs.environment }}"
-          echo "Suite filter: ${{ inputs.suite || '(all)' }}"
+          echo "Environment : $TARGET_ENV"
+          echo "Suite filter: ${SUITE:-(all)}"
           echo "Binary      : $(./acloud version 2>/dev/null || echo 'acloud (built)')"
-          echo "Command     : go test -v -timeout 30m ${{ steps.suite.outputs.run_flag }} ./e2e/..."
+          echo "Command     : go test -v -timeout 30m ${SUITE:+-run $SUITE} ./e2e/..."
           echo "======================================"
 
       - name: Run acceptance tests
@@ -79,5 +76,6 @@ jobs:
           ACLOUD_CLIENT_SECRET: ${{ secrets.ACLOUD_CLIENT_SECRET }}
           ACLOUD_BASE_URL: ${{ vars.ACLOUD_BASE_URL }}
           ACLOUD_TOKEN_ISSUER_URL: ${{ vars.ACLOUD_TOKEN_ISSUER_URL }}
+          SUITE: ${{ inputs.suite }}
         run: |
-          go test -v -timeout 30m ${{ steps.suite.outputs.run_flag }} ./e2e/...
+          go test -v -timeout 30m ${SUITE:+-run "$SUITE"} ./e2e/...

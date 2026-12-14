@@ -612,7 +612,7 @@ func TestSecurityRuleCreateCmd_WithLocationAndStatus(t *testing.T) {
 		Properties: types.SecurityRulePropertiesResponse{
 			Direction: dir,
 			Protocol:  proto,
-			Port:      port,
+			Port:      types.FlexPort(port),
 		},
 		Status: types.ResourceStatusResponse{State: &state},
 	}))
@@ -651,7 +651,7 @@ func TestSecurityRuleListCmd_WithAllFields(t *testing.T) {
 				Properties: types.SecurityRulePropertiesResponse{
 					Direction: dir,
 					Protocol:  proto,
-					Port:      port,
+					Port:      types.FlexPort(port),
 				},
 				Status: types.ResourceStatusResponse{State: &state},
 			},
@@ -820,7 +820,7 @@ func TestSecurityRuleGetCmd_WithAllOptionals(t *testing.T) {
 		Properties: types.SecurityRulePropertiesResponse{
 			Direction: dir,
 			Protocol:  proto,
-			Port:      port,
+			Port:      types.FlexPort(port),
 		},
 		Status: types.ResourceStatusResponse{State: &state},
 	}))
