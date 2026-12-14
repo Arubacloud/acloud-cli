@@ -72,8 +72,7 @@ func init() {
 	cloudserverPowerOffCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 
 	cloudserverSetPasswordCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
-	cloudserverSetPasswordCmd.Flags().String("password", "", "New password for the cloud server (required)")
-	cloudserverSetPasswordCmd.MarkFlagRequired("password")
+	cloudserverSetPasswordCmd.Flags().String("password", "", "New password for the cloud server (prompted when omitted in an interactive terminal)")
 
 	cloudserverConnectCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 	cloudserverConnectCmd.Flags().String("user", "<user>", "SSH username (required - see documentation for image-specific users)")
@@ -601,7 +600,7 @@ func (a *ComputeCloudServerSetPasswordArgs) ParseFromCobraCommand(cmd *cobra.Com
 	if len(cobraArgs) > 0 {
 		a.ID = cobraArgs[0]
 	}
-	if a.Password, err = cmd.Flags().GetString("password"); err != nil {
+	if a.Password, err = passwordFromFlagOrPrompt(cmd, "password", "New password"); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -732,7 +731,7 @@ func (a *ComputeCloudServerSetPasswordArgs) Validate() error {
 		errs = append(errs, errors.New("cloud server ID is required"))
 	}
 	if a.Password == "" {
-		errs = append(errs, errors.New("--password is required"))
+		errs = append(errs, errors.New("--password is required when not running in an interactive terminal"))
 	}
 	return errors.Join(errs...)
 }

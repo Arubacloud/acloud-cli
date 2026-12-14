@@ -210,10 +210,8 @@ acloud compute cloudserver set-password <server-id> [flags]
 **Argomenti:**
 - `<server-id>` - L'ID del cloud server
 
-**Flag Richiesti:**
-- `--password <string>` - Nuova password per il cloud server
-
 **Flag Opzionali:**
+- `--password <string>` - Nuova password per il cloud server. Se omesso in un terminale interattivo, la password viene chiesta due volte senza mostrarla, così non finisce nella cronologia della shell né nell'elenco dei processi. Negli script, passala da una variabile o da un archivio di segreti invece che come valore letterale.
 - `--project-id <string>` - ID progetto (usa il contesto se non specificato)
 
 **Esempio:**

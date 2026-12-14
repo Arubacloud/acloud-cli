@@ -1,9 +1,11 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
+	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
 
@@ -52,4 +54,46 @@ func readSecret(prompt string) (string, error) {
 		return "", fmt.Errorf("reading secret: %w", err)
 	}
 	return string(secret), nil
+}
+
+// stdinIsTerminal reports whether stdin is an interactive terminal.
+// It is a variable so that tests can simulate a terminal.
+// term.IsTerminal is used rather than os.ModeCharDevice, which is also set
+// for /dev/null.
+var stdinIsTerminal = func() bool {
+	return term.IsTerminal(int(os.Stdin.Fd())) //nolint:gosec // file descriptors fit in an int
+}
+
+// readSecretFunc reads a secret with echo disabled. It is a variable so that
+// tests can provide the input.
+var readSecretFunc = readSecret
+
+// errPasswordMismatch is returned when the two entered passwords differ.
+var errPasswordMismatch = errors.New("passwords do not match")
+
+// passwordFromFlagOrPrompt returns the value of the given password flag when
+// it was set. Otherwise, on an interactive terminal, it asks for the password
+// twice with echo disabled, so that it does not have to appear in the shell
+// history or in the process list. On a non-interactive stdin it returns an
+// empty string and leaves it to validation to report the missing flag.
+func passwordFromFlagOrPrompt(cmd *cobra.Command, flag, label string) (string, error) {
+	value, err := cmd.Flags().GetString(flag)
+	if err != nil || value != "" || cmd.Flags().Changed(flag) {
+		return value, err
+	}
+	if !stdinIsTerminal() {
+		return "", nil
+	}
+	first, err := readSecretFunc(label + ": ")
+	if err != nil {
+		return "", err
+	}
+	second, err := readSecretFunc("Confirm " + label + ": ")
+	if err != nil {
+		return "", err
+	}
+	if first != second {
+		return "", errPasswordMismatch
+	}
+	return first, nil
 }

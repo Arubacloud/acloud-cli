@@ -114,7 +114,7 @@ func completionCachePut(key string, entries []string) {
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), FilePermDirAll); err != nil {
 		return
 	}
 	entry := completionCacheEntry{

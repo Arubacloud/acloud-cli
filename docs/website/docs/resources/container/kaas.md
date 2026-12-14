@@ -216,8 +216,8 @@ acloud container kaas connect 69495ef64d0cdc87949b71ec
 
 **What it does:**
 1. Downloads the kubeconfig from the KaaS cluster
-2. Creates a kubeconfig file in `$HOME/.kube/` named with the cluster name
-3. Updates `$HOME/.kube/config` with the cluster configuration
+2. Creates a kubeconfig file in `$HOME/.kube/` named after the cluster (characters other than letters, digits, `.`, `_` and `-` are replaced with `-`)
+3. Replaces `$HOME/.kube/config` with the cluster configuration; if the existing file has different content, it is first saved as `$HOME/.kube/config.bak-<timestamp>`
 4. Runs `kubectl cluster-info` to verify the connection
 5. Prints success message if connection is successful, or error if it fails
 
@@ -230,6 +230,7 @@ acloud container kaas connect 69495ef64d0cdc87949b71ec
 KaaS successfully connected
 Kubeconfig saved to: /home/user/.kube/production-cluster
 Default config updated: /home/user/.kube/config
+Previous default config saved to: /home/user/.kube/config.bak-20261214-101500
 ```
 
 ## Auto-completion

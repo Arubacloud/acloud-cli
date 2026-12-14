@@ -27,9 +27,10 @@ acloud database dbaas user create <dbaas-id> --username <username> --password <p
 ### Required Flags
 
 - `--username` - Username for the user
-- `--password` - Password for the user
 
 ### Optional Flags
+
+- `--password` - Password for the user. If omitted in an interactive terminal, the password is asked twice with echo disabled, so it does not end up in the shell history or the process list. In scripts, pass it from a variable or a secret store rather than as a literal.
 
 - `--project-id` - Project ID (uses context if not specified)
 
@@ -107,11 +108,9 @@ acloud database dbaas user update <dbaas-id> <username> --password <new-password
 - `dbaas-id` (required): The unique ID of the DBaaS instance
 - `username` (required): The username
 
-### Required Flags
-
-- `--password` - New password for the user
-
 ### Optional Flags
+
+- `--password` - New password for the user. If omitted in an interactive terminal, the password is asked twice with echo disabled, so it does not end up in the shell history or the process list. In scripts, pass it from a variable or a secret store rather than as a literal.
 
 - `--project-id` - Project ID (uses context if not specified)
 

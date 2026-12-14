@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/Arubacloud/sdk-go/pkg/aruba"
 	"github.com/spf13/cobra"
@@ -958,22 +959,24 @@ func ContainerKaaSConnect(ctx context.Context, client aruba.Client, args Contain
 	}
 
 	kubeDir := filepath.Join(homeDir, ".kube")
-	if err = os.MkdirAll(kubeDir, 0755); err != nil {
+	if err = os.MkdirAll(kubeDir, FilePermDirAll); err != nil {
 		return fmt.Errorf("creating .kube directory: %w", err)
 	}
 
-	clusterName := args.ID
-	if n := got.Name(); n != "" {
-		clusterName = n
-	}
-
-	kubeconfigFile := filepath.Join(kubeDir, clusterName)
-	if err = os.WriteFile(kubeconfigFile, decodedContent, 0600); err != nil {
+	// The cluster name comes from the API: kubeconfigPaths reduces it to a
+	// single safe path element inside kubeDir.
+	kubeconfigFile, configFile := kubeconfigPaths(kubeDir, got.Name(), args.ID)
+	if err = os.WriteFile(kubeconfigFile, decodedContent, FilePermConfig); err != nil {
 		return fmt.Errorf("writing kubeconfig file: %w", err)
 	}
 
-	configFile := filepath.Join(kubeDir, "config")
-	if err = os.WriteFile(configFile, decodedContent, 0600); err != nil {
+	// Keep a copy of an existing default config before replacing it, so the
+	// user's other clusters and contexts are not lost.
+	backup, err := backupFile(configFile, decodedContent, time.Now())
+	if err != nil {
+		return fmt.Errorf("backing up %s: %w", configFile, err)
+	}
+	if err = os.WriteFile(configFile, decodedContent, FilePermConfig); err != nil {
 		return fmt.Errorf("writing config file: %w", err)
 	}
 
@@ -986,6 +989,9 @@ func ContainerKaaSConnect(ctx context.Context, client aruba.Client, args Contain
 	fmt.Println(msgAction("KaaS cluster", args.ID, "connected"))
 	fmt.Printf("Kubeconfig saved to: %s\n", kubeconfigFile)
 	fmt.Printf("Default config updated: %s\n", configFile)
+	if backup != "" {
+		fmt.Printf("Previous default config saved to: %s\n", backup)
+	}
 	return nil
 }
 
