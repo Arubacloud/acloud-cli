@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-14
+
 ### Security
 
 - **Release binaries are built with Go 1.26.12.** `release.yml` pinned Go
@@ -453,7 +455,8 @@ is unchanged.
 - **E2e**: project `DELETE` failure now propagates correctly in the management
   suite (closes #128).
 
-[Unreleased]: https://github.com/Arubacloud/acloud-cli/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Arubacloud/acloud-cli/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/Arubacloud/acloud-cli/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Arubacloud/acloud-cli/compare/v0.5.3...v1.0.0
 [0.5.3]: https://github.com/Arubacloud/acloud-cli/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/Arubacloud/acloud-cli/compare/v0.5.1...v0.5.2
