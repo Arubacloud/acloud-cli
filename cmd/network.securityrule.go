@@ -606,7 +606,7 @@ func NetworkSecurityRuleGet(ctx context.Context, client aruba.Client, args Netwo
 	view := securityRuleGetView{
 		Direction: string(raw.Properties.Direction),
 		Protocol:  string(raw.Properties.Protocol),
-		Port:      raw.Properties.Port,
+		Port:      string(raw.Properties.Port),
 		Tags:      "[]",
 	}
 	if raw.Metadata.ID != nil {
@@ -700,7 +700,7 @@ func NetworkSecurityRuleUpdate(ctx context.Context, client aruba.Client, args Ne
 		if raw.Status.State != nil {
 			status = string(*raw.Status.State)
 		}
-		row := []string{nameVal, id, string(raw.Properties.Direction), string(raw.Properties.Protocol), raw.Properties.Port, status}
+		row := []string{nameVal, id, string(raw.Properties.Direction), string(raw.Properties.Protocol), string(raw.Properties.Port), status}
 		PrintOutput(updated, headers, [][]string{row})
 	} else {
 		fmt.Println(msgUpdatedAsync("Security rule", args.RuleID))
@@ -766,7 +766,7 @@ func NetworkSecurityRuleList(ctx context.Context, client aruba.Client, args Netw
 		}},
 		{TableColumn: TableColumn{Header: "PORT", Width: 12}, Value: func(r *aruba.SecurityRule) string {
 			if raw := r.Raw(); raw != nil {
-				return raw.Properties.Port
+				return string(raw.Properties.Port)
 			}
 			return ""
 		}},

@@ -5,7 +5,7 @@ This guide covers installing the Aruba Cloud CLI on your platform, verifying the
 ## Prerequisites
 
 - Internet access to download binaries or packages
-- For building from source: Go 1.24 or later
+- For building from source: Go 1.26 or later
 
 ## Installation
 
@@ -103,7 +103,7 @@ Invoke-WebRequest `
 ### Build from Source
 
 Requirements:
-- Go 1.24 or later
+- Go 1.26 or later
 
 ```bash
 git clone https://github.com/Arubacloud/acloud-cli.git

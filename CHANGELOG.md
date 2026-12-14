@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Release binaries are built with Go 1.26.12.** `release.yml` pinned Go
+  1.24.2 and `go.mod` had no `toolchain` line, so v1.0.0 was built with
+  go1.25.0. `go.mod` now requires Go 1.26 with `toolchain go1.26.12`, and
+  every workflow takes the Go version from `go.mod` (#256).
+- **Dependencies updated**: `sdk-go` v1.0.4 → v1.3.0, `golang.org/x/net`
+  v0.65.0, `golang.org/x/text` v0.45.0, `github.com/go-jose/go-jose/v4`
+  v4.1.9. With sdk-go v1.3.0, `--debug` output no longer contains secrets
+  (passwords, tokens, keys, cloud-init user data and credential headers are
+  shown as `[REDACTED]`) and resource IDs are escaped in request paths (#256).
+- **CI**: new `govulncheck` job; read-only default token permissions, with
+  write access only where a job needs it; GitHub Actions pinned to commit
+  SHAs; Dependabot for Go modules, GitHub Actions and the docs site;
+  `workflow_dispatch` inputs and the apt signing key reach shell steps
+  through environment variables (#256).
 - **`container kaas connect`**: the kubeconfig file name is derived from the
   cluster name reduced to letters, digits, `.`, `_` and `-` (falling back to
   the cluster ID), so it always stays inside `~/.kube`. An existing
@@ -22,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--password` keeps working as before (#256).
 - Configuration directories (config, context, completion cache, `~/.kube`
   when the CLI creates it) are created with mode `0700` (#256).
+
+### Changed
+
+- A custom `baseUrl` or `tokenIssuerUrl` in the configuration must use
+  `https`; plain `http` is accepted only for `localhost`, `127.0.0.1` and
+  `::1` (sdk-go v1.3.0).
+- Building from source requires Go 1.26 or later.
 
 ## [1.0.0] - 2026-06-22
 
