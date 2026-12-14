@@ -30,14 +30,13 @@ func init() {
 
 	dbaasUserCreateCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 	dbaasUserCreateCmd.Flags().String("username", "", "Username (required)")
-	dbaasUserCreateCmd.Flags().String("password", "", "Password (required)")
+	dbaasUserCreateCmd.Flags().String("password", "", "Password (prompted when omitted in an interactive terminal)")
 	dbaasUserCreateCmd.MarkFlagRequired("username")
-	dbaasUserCreateCmd.MarkFlagRequired("password")
 
 	dbaasUserGetCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 
 	dbaasUserUpdateCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
-	dbaasUserUpdateCmd.Flags().String("password", "", "New password (required)")
+	dbaasUserUpdateCmd.Flags().String("password", "", "New password (prompted when omitted in an interactive terminal)")
 
 	dbaasUserDeleteCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 	dbaasUserDeleteCmd.Flags().BoolP("yes", "y", false, "Skip confirmation prompt")
@@ -277,7 +276,7 @@ func (a *DatabaseDBaaSUserCreateArgs) ParseFromCobraCommand(cmd *cobra.Command, 
 	if a.Username, err = cmd.Flags().GetString("username"); err != nil {
 		errs = append(errs, err)
 	}
-	if a.Password, err = cmd.Flags().GetString("password"); err != nil {
+	if a.Password, err = passwordFromFlagOrPrompt(cmd, "password", "Password"); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -316,7 +315,7 @@ func (a *DatabaseDBaaSUserUpdateArgs) ParseFromCobraCommand(cmd *cobra.Command, 
 	if len(cobraArgs) > 1 {
 		a.Username = cobraArgs[1]
 	}
-	if a.Password, err = cmd.Flags().GetString("password"); err != nil {
+	if a.Password, err = passwordFromFlagOrPrompt(cmd, "password", "New password"); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -378,7 +377,7 @@ func (a *DatabaseDBaaSUserCreateArgs) Validate() error {
 		errs = append(errs, errors.New("--username is required"))
 	}
 	if a.Password == "" {
-		errs = append(errs, errors.New("--password is required"))
+		errs = append(errs, errors.New("--password is required when not running in an interactive terminal"))
 	}
 
 	return errors.Join(errs...)
@@ -409,7 +408,7 @@ func (a *DatabaseDBaaSUserUpdateArgs) Validate() error {
 		errs = append(errs, errors.New("username is required"))
 	}
 	if a.Password == "" {
-		errs = append(errs, errors.New("--password is required"))
+		errs = append(errs, errors.New("--password is required when not running in an interactive terminal"))
 	}
 
 	return errors.Join(errs...)

@@ -27,9 +27,10 @@ acloud database dbaas user create <dbaas-id> --username <username> --password <p
 ### Flag Richiesti
 
 - `--username` - Nome utente per l'utente
-- `--password` - Password per l'utente
 
 ### Flag Opzionali
+
+- `--password` - Password per l'utente. Se omesso in un terminale interattivo, la password viene chiesta due volte senza mostrarla, così non finisce nella cronologia della shell né nell'elenco dei processi. Negli script, passala da una variabile o da un archivio di segreti invece che come valore letterale.
 
 - `--project-id` - ID progetto (usa il contesto se non specificato)
 
@@ -107,11 +108,9 @@ acloud database dbaas user update <dbaas-id> <username> --password <new-password
 - `dbaas-id` (richiesto): L'ID univoco dell'istanza DBaaS
 - `username` (richiesto): Il nome utente
 
-### Flag Richiesti
-
-- `--password` - Nuova password per l'utente
-
 ### Flag Opzionali
+
+- `--password` - Nuova password per l'utente. Se omesso in un terminale interattivo, la password viene chiesta due volte senza mostrarla, così non finisce nella cronologia della shell né nell'elenco dei processi. Negli script, passala da una variabile o da un archivio di segreti invece che come valore letterale.
 
 - `--project-id` - ID progetto (usa il contesto se non specificato)
 

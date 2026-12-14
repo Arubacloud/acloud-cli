@@ -174,8 +174,8 @@ Example output:
 
 ```
 KaaS successfully connected
-Kubeconfig saved to: /home/amedeopalopoli/.kube/kubeconfig_694ff33bc2682f8c02f4956e
-Default config updated: /home/amedeopalopoli/.kube/config
+Kubeconfig saved to: /home/user/.kube/kubeconfig_694ff33bc2682f8c02f4956e
+Default config updated: /home/user/.kube/config
 ```
 
 > **Note:** You must have `kubectl` installed locally. The `acloud` CLI will automatically configure your `kubectl` client to use the created cluster when you connect.

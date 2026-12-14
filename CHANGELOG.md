@@ -23,6 +23,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SHAs; Dependabot for Go modules, GitHub Actions and the docs site;
   `workflow_dispatch` inputs and the apt signing key reach shell steps
   through environment variables (#256).
+- **`container kaas connect`**: the kubeconfig file name is derived from the
+  cluster name reduced to letters, digits, `.`, `_` and `-` (falling back to
+  the cluster ID), so it always stays inside `~/.kube`. An existing
+  `~/.kube/config` with different content is saved as
+  `~/.kube/config.bak-<timestamp>` before being replaced, instead of being
+  overwritten (#256).
+- **Passwords**: `compute cloudserver set-password` and
+  `database dbaas user create` / `update` ask for the password twice, with
+  echo disabled, when `--password` is omitted in an interactive terminal, so
+  it does not have to appear in the shell history or the process list.
+  `--password` keeps working as before (#256).
+- Configuration directories (config, context, completion cache, `~/.kube`
+  when the CLI creates it) are created with mode `0700` (#256).
 
 ### Changed
 
