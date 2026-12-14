@@ -17,7 +17,7 @@ Thank you for your interest in contributing to acloud-cli! This document provide
 
 ### Prerequisites
 
-- **Go 1.24.2 or higher** - [Download Go](https://golang.org/dl/)
+- **Go 1.26 or higher** - [Download Go](https://golang.org/dl/)
 - **Git** - For version control
 - **golangci-lint** - Required by `make lint` and CI static analysis
 - **Aruba Cloud API credentials** - For testing (Client ID and Client Secret)
