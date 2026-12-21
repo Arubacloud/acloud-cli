@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Docs**: removed `docs/website/docs/it/`, an old copy of six Italian
+  example pages inside the English docs. The English build published it at
+  the same URLs as the Italian site (`/it/examples/...`), so the page served
+  depended on build order, and it was copied into every docs version. The
+  Italian site, from `i18n/it/docusaurus-plugin-content-docs/`, is unchanged.
+
 ## [1.0.1] - 2026-12-14
 
 ### Security
