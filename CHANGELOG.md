@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+This release will be acloud **2.0.0**: the network commands move to Network V2.
+
+### Changed
+
+- **BREAKING: network commands use Network V2.** `acloud network vpc`,
+  `subnet`, `securitygroup`, `securityrule`, `elasticip` and `vpcpeering`
+  now call the Network V2 API (`api-version=2.0`, sdk-go `FromNetworkV2()`).
+  Command names are unchanged. To manage Network V1 resources, keep using
+  acloud 1.x. Network V1 resources still appear in `list`/`get` but cannot be
+  changed through V2. `vpntunnel`, `vpnroute` and `loadbalancer` are
+  unchanged. Names of Network V2 resources cannot be changed after
+  creation, except for security groups: `update --name` exists only on
+  `securitygroup`. Flag and argument changes:
+  - `vpc create` requires `--cidr`; new `--subnet-prefix-min/max/default` and
+    `--billing-period`; `--region` is optional. `vpc update` only changes
+    `--tags` (name and address space are immutable).
+  - `subnet create <vpc-id>` requires `--cidr`; new `--gateway-mode`
+    (`Auto`/`Explicit`/`None`), `--gateway-ip`, `--router-id`, `--dhcp-range`.
+    `subnet update` can change the tags, router (`--router-id`,
+    `--disconnect-router`), DNS servers and host routes; `--name` was removed.
+  - `securitygroup` is project scoped: `create`, `get`, `update`, `delete`
+    no longer take a VPC ID (`securitygroup get <securitygroup-id>`).
+  - `securityrule` takes the security group only
+    (`securityrule create <securitygroup-id>`); new `--ip-version`,
+    `--remote-cidr`, `--remote-security-group-id`, `--icmp-type`,
+    `--icmp-code`; `--port` accepts `443`, `8000-8080` or `*`. Rules are
+    immutable: `securityrule update` was removed.
+  - `elasticip create` requires `--vpc-id`, `--router-id` and
+    `--internet-gateway-id` (the gateway the IP is allocated on) and accepts
+    `--network-interface-id`. `elasticip update` adds `--network-interface-id`
+    and `--disassociate` (without them the association is kept); `--name`
+    was removed.
+  - `vpcpeering` is project scoped: `create --vpc-id --peer-vpc-id`, and
+    `get|update|delete <peering-id>`. `update` only changes `--tags`.
+- **sdk-go** updated to a Network V2 capable revision.
+
+### Added
+
+- `acloud network router` (`create|get|update|delete|list`, under a VPC;
+  `update` changes the tags).
+- `acloud network internetgateway` (under a router; Platform or Dedicated
+  external network; `update` changes the tags).
+- `acloud network networkinterface` (project scoped; subnet, private IP,
+  security groups, port security; `update` changes security groups, port
+  security and tags).
+
+### Removed
+
+- **BREAKING:** `acloud network vpcpeeringroute`. Network V2 peerings have no
+  routes to manage.
+
 ### Fixed
 
 - **Docs**: removed `docs/website/docs/it/`, an old copy of six Italian

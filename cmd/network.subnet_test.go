@@ -2,739 +2,46 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
-	"os"
-	"strings"
 	"testing"
-	"time"
-
-	"github.com/Arubacloud/sdk-go/pkg/aruba"
-	"github.com/Arubacloud/sdk-go/pkg/types"
 )
 
-func TestSubnetListCmd(t *testing.T) {
-	tests := []struct {
-		name        string
-		args        []string
-		setupSrv    func(*arubaTestServer)
-		wantErr     bool
-		errContains string
-		assertOut   func(*testing.T, string)
-	}{
-		{
-			name: "success with results",
-			args: []string{"network", "subnet", "list", "vpc-001", "--project-id", "proj-123"},
-			setupSrv: func(srv *arubaTestServer) {
-				id, name := "sub-001", "my-subnet"
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", jsonResponse(200, types.SubnetListResponse{
-					Values: []types.SubnetResponse{
-						{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-					},
-				}))
-			},
-			assertOut: func(t *testing.T, out string) {
-				if !strings.Contains(out, "sub-001") {
-					t.Errorf("expected ID in output, got: %s", out)
-				}
-			},
+func subnetV2Item(id, state string) map[string]any {
+	return netV2Item(id, "my-subnet", state, map[string]any{
+		"cidr":            "10.0.1.0/24",
+		"gateway":         map[string]any{"mode": "Auto", "ip": "10.0.1.1"},
+		"router":          map[string]any{"uri": netV2Path("vpcs", "vpc-001", "routers", "rt-001")},
+		"routerInterface": map[string]any{"ip": "10.0.1.1"},
+		"dhcp": map[string]any{
+			"allocationRanges": []map[string]any{{"start": "10.0.1.10", "end": "10.0.1.100"}},
+			"dnsServers":       []string{"1.1.1.1"},
+			"hostRoutes":       []map[string]any{{"destination": "192.168.0.0/24", "nextHop": "10.0.1.254"}},
 		},
-		{
-			name: "success empty",
-			args: []string{"network", "subnet", "list", "vpc-001", "--project-id", "proj-123"},
-			setupSrv: func(srv *arubaTestServer) {
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", jsonResponse(200, types.SubnetListResponse{}))
-			},
-		},
-		{
-			name: "--output json emits valid JSON",
-			args: []string{"network", "subnet", "list", "vpc-001", "--project-id", "proj-123", "--output", "json"},
-			setupSrv: func(srv *arubaTestServer) {
-				id, name := "sub-001", "my-subnet"
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", jsonResponse(200, types.SubnetListResponse{
-					Values: []types.SubnetResponse{
-						{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-					},
-				}))
-			},
-			assertOut: func(t *testing.T, out string) {
-				var result map[string]any
-				if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &result); err != nil {
-					t.Errorf("output is not valid JSON: %v\noutput: %s", err, out)
-				}
-			},
-		},
-		{
-			name: "--output yaml emits valid YAML",
-			args: []string{"network", "subnet", "list", "vpc-001", "--project-id", "proj-123", "--output", "yaml"},
-			setupSrv: func(srv *arubaTestServer) {
-				id, name := "sub-001", "my-subnet"
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", jsonResponse(200, types.SubnetListResponse{
-					Values: []types.SubnetResponse{
-						{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-					},
-				}))
-			},
-			assertOut: func(t *testing.T, out string) {
-				if strings.TrimSpace(out) == "{}" || strings.TrimSpace(out) == "" {
-					t.Errorf("yaml output is empty or {}, got: %s", out)
-				}
-			},
-		},
-		{
-			name: "--output table-json emits valid JSON array",
-			args: []string{"network", "subnet", "list", "vpc-001", "--project-id", "proj-123", "--output", "table-json"},
-			setupSrv: func(srv *arubaTestServer) {
-				id, name := "sub-001", "my-subnet"
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", jsonResponse(200, types.SubnetListResponse{
-					Values: []types.SubnetResponse{
-						{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-					},
-				}))
-			},
-			assertOut: func(t *testing.T, out string) {
-				var rows []map[string]any
-				if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &rows); err != nil {
-					t.Errorf("table-json output is not a valid JSON array: %v\noutput: %s", err, out)
-				}
-				if len(rows) == 0 {
-					t.Errorf("expected at least one row in table-json output, got none")
-				}
-			},
-		},
-		{
-			name: "--output table-yaml emits non-empty YAML",
-			args: []string{"network", "subnet", "list", "vpc-001", "--project-id", "proj-123", "--output", "table-yaml"},
-			setupSrv: func(srv *arubaTestServer) {
-				id, name := "sub-001", "my-subnet"
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", jsonResponse(200, types.SubnetListResponse{
-					Values: []types.SubnetResponse{
-						{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-					},
-				}))
-			},
-			assertOut: func(t *testing.T, out string) {
-				if strings.TrimSpace(out) == "" {
-					t.Errorf("table-yaml output is empty, got: %s", out)
-				}
-			},
-		},
-		{
-			name: "server error propagates",
-			args: []string{"network", "subnet", "list", "vpc-001", "--project-id", "proj-123"},
-			setupSrv: func(srv *arubaTestServer) {
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", errorResponse(500, "Internal Server Error", "boom"))
-			},
-			wantErr:     true,
-			errContains: "listing",
-		},
-		{
-			name: "API error propagates",
-			args: []string{"network", "subnet", "list", "vpc-001", "--project-id", "proj-123"},
-			setupSrv: func(srv *arubaTestServer) {
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", errorResponse(404, "Not Found", "resource not found"))
-			},
-			wantErr:     true,
-			errContains: "API error (status 404): Not Found",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := newArubaTestServer(t)
-			if tc.setupSrv != nil {
-				tc.setupSrv(srv)
-			}
-			out, err := runCmdCapture(srv.Client(), tc.args)
-			checkErr(t, err, tc.wantErr, tc.errContains)
-			if tc.assertOut != nil {
-				tc.assertOut(t, out)
-			}
-		})
-	}
-}
-
-func TestSubnetGetCmd(t *testing.T) {
-	tests := []struct {
-		name        string
-		setupSrv    func(*arubaTestServer)
-		wantErr     bool
-		errContains string
-		assertOut   func(*testing.T, string)
-	}{
-		{
-			name: "success",
-			setupSrv: func(srv *arubaTestServer) {
-				id, name := "sub-001", "my-subnet"
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-					Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-				}))
-			},
-			assertOut: func(t *testing.T, out string) {
-				if !strings.Contains(out, "sub-001") {
-					t.Errorf("expected ID in output, got: %s", out)
-				}
-			},
-		},
-		{
-			name: "server error propagates",
-			setupSrv: func(srv *arubaTestServer) {
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", errorResponse(500, "Internal Server Error", "boom"))
-			},
-			wantErr:     true,
-			errContains: "getting",
-		},
-		{
-			name: "API error propagates",
-			setupSrv: func(srv *arubaTestServer) {
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", errorResponse(404, "Not Found", "resource not found"))
-			},
-			wantErr:     true,
-			errContains: "API error (status 404): Not Found",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := newArubaTestServer(t)
-			if tc.setupSrv != nil {
-				tc.setupSrv(srv)
-			}
-			out, err := runCmdCapture(srv.Client(), []string{"network", "subnet", "get", "vpc-001", "sub-001", "--project-id", "proj-123"})
-			checkErr(t, err, tc.wantErr, tc.errContains)
-			if tc.assertOut != nil {
-				tc.assertOut(t, out)
-			}
-		})
-	}
-}
-
-func TestSubnetCreateCmd(t *testing.T) {
-	tests := []struct {
-		name        string
-		args        []string
-		setupSrv    func(*arubaTestServer)
-		wantErr     bool
-		errContains string
-		assertOut   func(*testing.T, string)
-	}{
-		{
-			name: "success",
-			args: []string{"network", "subnet", "create", "vpc-001", "--project-id", "proj-123", "--name", "my-subnet", "--region", "ITBG-Bergamo"},
-			setupSrv: func(srv *arubaTestServer) {
-				id, name := "sub-001", "my-subnet"
-				srv.OnPost("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", jsonResponse(200, types.SubnetResponse{
-					Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-				}))
-			},
-			assertOut: func(t *testing.T, out string) {
-				if !strings.Contains(out, "sub-001") {
-					t.Errorf("expected ID in output, got: %s", out)
-				}
-			},
-		},
-		{
-			name:        "missing required flag --name",
-			args:        []string{"network", "subnet", "create", "vpc-001", "--project-id", "proj-123", "--region", "ITBG-Bergamo"},
-			wantErr:     true,
-			errContains: "name",
-		},
-		{
-			name:        "missing required flag --region",
-			args:        []string{"network", "subnet", "create", "vpc-001", "--project-id", "proj-123", "--name", "my-subnet"},
-			wantErr:     true,
-			errContains: "region",
-		},
-		{
-			name: "server error propagates",
-			args: []string{"network", "subnet", "create", "vpc-001", "--project-id", "proj-123", "--name", "my-subnet", "--region", "ITBG-Bergamo"},
-			setupSrv: func(srv *arubaTestServer) {
-				srv.OnPost("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", errorResponse(500, "Internal Server Error", "quota exceeded"))
-			},
-			wantErr:     true,
-			errContains: "creating",
-		},
-		{
-			name: "API error propagates",
-			args: []string{"network", "subnet", "create", "vpc-001", "--project-id", "proj-123", "--name", "my-subnet", "--region", "ITBG-Bergamo"},
-			setupSrv: func(srv *arubaTestServer) {
-				srv.OnPost("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", errorResponse(404, "Not Found", "resource not found"))
-			},
-			wantErr:     true,
-			errContains: "API error (status 404): Not Found",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := newArubaTestServer(t)
-			if tc.setupSrv != nil {
-				tc.setupSrv(srv)
-			}
-			out, err := runCmdCapture(srv.Client(), tc.args)
-			checkErr(t, err, tc.wantErr, tc.errContains)
-			if tc.assertOut != nil {
-				tc.assertOut(t, out)
-			}
-		})
-	}
-}
-
-func TestSubnetUpdateCmd(t *testing.T) {
-	tests := []struct {
-		name        string
-		args        []string
-		setupSrv    func(*arubaTestServer)
-		wantErr     bool
-		errContains string
-		assertOut   func(*testing.T, string)
-	}{
-		{
-			name: "success",
-			args: []string{"network", "subnet", "update", "vpc-001", "sub-001", "--project-id", "proj-123", "--name", "new-name"},
-			setupSrv: func(srv *arubaTestServer) {
-				id, name := "sub-001", "my-subnet"
-				state := types.StateActive
-				region := types.Region("IT-BG")
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-					Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name, LocationResponse: &types.LocationResponse{Value: region}},
-					Status:   types.ResourceStatusResponse{State: &state},
-				}))
-				srv.OnPut("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-					Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-				}))
-			},
-			assertOut: func(t *testing.T, out string) {
-				if !strings.Contains(out, "sub-001") {
-					t.Errorf("expected ID in output, got: %s", out)
-				}
-			},
-		},
-		{
-			name:        "no flags error",
-			args:        []string{"network", "subnet", "update", "vpc-001", "sub-001", "--project-id", "proj-123"},
-			wantErr:     true,
-			errContains: "at least one",
-		},
-		{
-			name: "pre-Get server error",
-			args: []string{"network", "subnet", "update", "vpc-001", "sub-001", "--project-id", "proj-123", "--name", "x"},
-			setupSrv: func(srv *arubaTestServer) {
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", errorResponse(404, "Not Found", "resource not found"))
-			},
-			wantErr:     true,
-			errContains: "API error (status 404): Not Found",
-		},
-		{
-			name: "update server error",
-			args: []string{"network", "subnet", "update", "vpc-001", "sub-001", "--project-id", "proj-123", "--name", "x"},
-			setupSrv: func(srv *arubaTestServer) {
-				id, name := "sub-001", "my-subnet"
-				state := types.StateActive
-				region := types.Region("IT-BG")
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-					Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name, LocationResponse: &types.LocationResponse{Value: region}},
-					Status:   types.ResourceStatusResponse{State: &state},
-				}))
-				srv.OnPut("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", errorResponse(500, "Internal Server Error", "boom"))
-			},
-			wantErr:     true,
-			errContains: "updating",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := newArubaTestServer(t)
-			if tc.setupSrv != nil {
-				tc.setupSrv(srv)
-			}
-			out, err := runCmdCapture(srv.Client(), tc.args)
-			checkErr(t, err, tc.wantErr, tc.errContains)
-			if tc.assertOut != nil {
-				tc.assertOut(t, out)
-			}
-		})
-	}
-}
-
-func TestSubnetDeleteCmd(t *testing.T) {
-	tests := []struct {
-		name        string
-		args        []string
-		setupSrv    func(*arubaTestServer)
-		wantErr     bool
-		errContains string
-		assertOut   func(*testing.T, string)
-	}{
-		{
-			name: "success with --yes",
-			args: []string{"network", "subnet", "delete", "vpc-001", "sub-001", "--project-id", "proj-123", "--yes"},
-			setupSrv: func(srv *arubaTestServer) {
-				srv.OnDelete("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, nil))
-			},
-			assertOut: func(t *testing.T, out string) {
-				if !strings.Contains(out, "sub-001") {
-					t.Errorf("expected ID in output, got: %s", out)
-				}
-			},
-		},
-		{
-			name: "--dry-run: prints intent, does not call Delete",
-			args: []string{"network", "subnet", "delete", "vpc-001", "sub-001", "--project-id", "proj-123", "--yes", "--dry-run"},
-			setupSrv: func(srv *arubaTestServer) {
-				id, name := "sub-001", "my-subnet"
-				srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-					Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-				}))
-			},
-			assertOut: func(t *testing.T, out string) {
-				if !strings.Contains(out, "sub-001") {
-					t.Errorf("expected ID in dry-run output, got: %s", out)
-				}
-			},
-		},
-		{
-			name: "server error propagates",
-			args: []string{"network", "subnet", "delete", "vpc-001", "sub-001", "--project-id", "proj-123", "--yes"},
-			setupSrv: func(srv *arubaTestServer) {
-				srv.OnDelete("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", errorResponse(500, "Internal Server Error", "resource in use"))
-			},
-			wantErr:     true,
-			errContains: "deleting",
-		},
-		{
-			name: "API error propagates",
-			args: []string{"network", "subnet", "delete", "vpc-001", "sub-001", "--project-id", "proj-123", "--yes"},
-			setupSrv: func(srv *arubaTestServer) {
-				srv.OnDelete("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", errorResponse(404, "Not Found", "resource not found"))
-			},
-			wantErr:     true,
-			errContains: "API error (status 404): Not Found",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := newArubaTestServer(t)
-			if tc.setupSrv != nil {
-				tc.setupSrv(srv)
-			}
-			out, err := runCmdCapture(srv.Client(), tc.args)
-			checkErr(t, err, tc.wantErr, tc.errContains)
-			if tc.assertOut != nil {
-				tc.assertOut(t, out)
-			}
-		})
-	}
-}
-
-func TestSplitRouteString(t *testing.T) {
-	cases := []struct {
-		in   string
-		want []string
-	}{
-		{"0.0.0.0/0:10.0.0.1", []string{"0.0.0.0/0", "10.0.0.1"}},
-		{"192.168.1.0/24:192.168.1.1", []string{"192.168.1.0/24", "192.168.1.1"}},
-		{"no-colon", []string{"no-colon"}},
-		{"", []string{""}},
-	}
-	for _, c := range cases {
-		got := splitRouteString(c.in)
-		if len(got) != len(c.want) {
-			t.Errorf("splitRouteString(%q): got %v, want %v", c.in, got, c.want)
-			continue
-		}
-		for i := range c.want {
-			if got[i] != c.want[i] {
-				t.Errorf("splitRouteString(%q)[%d] = %q, want %q", c.in, i, got[i], c.want[i])
-			}
-		}
-	}
-}
-
-func TestSubnetGetCmd_WithCreationDateAndTags(t *testing.T) {
-	// Covers: CreationDate, CreatedBy, Tags nil-guards in detail block (lines 228-235).
-	srv := newArubaTestServer(t)
-	id, name := "sub-001", "my-subnet"
-	uri := "/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001"
-	createdBy := "user@example.com"
-	state := types.StateActive
-	region := types.Region("IT-BG")
-	now := time.Now()
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-		Metadata: types.ResourceMetadataResponse{
-			ID:               &id,
-			Name:             &name,
-			URI:              &uri,
-			LocationResponse: &types.LocationResponse{Value: region},
-			CreationDate:     &now,
-			CreatedBy:        &createdBy,
-			Tags:             []string{"env=prod"},
-		},
-		Properties: types.SubnetPropertiesResponse{
-			Type:    types.SubnetTypeAdvanced,
-			Network: &types.SubnetNetworkCommon{Address: "10.1.0.0/24"},
-		},
-		Status: types.ResourceStatusResponse{State: &state},
-	}))
-	out, err := runCmdCapture(srv.Client(), []string{"network", "subnet", "get", "vpc-001", "sub-001", "--project-id", "proj-123"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !strings.Contains(out, "user@example.com") {
-		t.Errorf("expected createdBy in output, got: %s", out)
-	}
-	if !strings.Contains(out, "env=prod") {
-		t.Errorf("expected tags in output, got: %s", out)
-	}
-}
-
-func TestSubnetUpdateCmd_WithTagsAndCIDR(t *testing.T) {
-	// Covers: tags branch (subnet.RetaggedAs) line 353, cidr branch (subnet.WithCIDR) line 356.
-	id, name := "sub-001", "my-subnet"
-	state := types.StateActive
-	region := types.Region("IT-BG")
-
-	t.Run("update with tags", func(t *testing.T) {
-		srv := newArubaTestServer(t)
-		srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-			Metadata: types.ResourceMetadataResponse{
-				ID:               &id,
-				Name:             &name,
-				LocationResponse: &types.LocationResponse{Value: region},
-			},
-			Status: types.ResourceStatusResponse{State: &state},
-		}))
-		updName := "sub-001"
-		srv.OnPut("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-			Metadata: types.ResourceMetadataResponse{ID: &updName, Name: &name, Tags: []string{"foo=bar"}},
-		}))
-		out, err := runCmdCapture(srv.Client(), []string{
-			"network", "subnet", "update", "vpc-001", "sub-001",
-			"--project-id", "proj-123",
-			"--tags", "foo=bar",
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !strings.Contains(out, "sub-001") {
-			t.Errorf("expected ID in output, got: %s", out)
-		}
-	})
-
-	t.Run("update with cidr", func(t *testing.T) {
-		srv := newArubaTestServer(t)
-		srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-			Metadata: types.ResourceMetadataResponse{
-				ID:               &id,
-				Name:             &name,
-				LocationResponse: &types.LocationResponse{Value: region},
-			},
-			Status: types.ResourceStatusResponse{State: &state},
-		}))
-		updName := "sub-001"
-		srv.OnPut("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-			Metadata:   types.ResourceMetadataResponse{ID: &updName, Name: &name},
-			Properties: types.SubnetPropertiesResponse{Network: &types.SubnetNetworkCommon{Address: "10.1.0.0/24"}},
-		}))
-		out, err := runCmdCapture(srv.Client(), []string{
-			"network", "subnet", "update", "vpc-001", "sub-001",
-			"--project-id", "proj-123",
-			"--cidr", "10.1.0.0/24",
-		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !strings.Contains(out, "sub-001") {
-			t.Errorf("expected ID in output, got: %s", out)
-		}
 	})
 }
 
-func TestSubnetCreateCmd_AdvancedType(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "sub-001", "my-subnet"
-	srv.OnPost("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", jsonResponse(200, types.SubnetResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-	}))
-	err := runCmd(srv.Client(), []string{
-		"network", "subnet", "create", "vpc-001",
-		"--project-id", "proj-123",
-		"--name", "my-subnet",
-		"--region", "ITBG-Bergamo",
-		"--cidr", "10.0.1.0/24",
-		"--dhcp-enabled",
-		"--dhcp-dns", "8.8.8.8,8.8.4.4",
-		"--dhcp-routes", "10.1.0.0/24:10.0.0.1",
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestSubnetListCmd_WithLocationAndStatus(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "sub-001", "my-subnet"
-	region := types.Region("IT-BG")
-	state := types.StateActive
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", jsonResponse(200, types.SubnetListResponse{
-		Values: []types.SubnetResponse{
-			{
-				Metadata: types.ResourceMetadataResponse{
-					ID:               &id,
-					Name:             &name,
-					LocationResponse: &types.LocationResponse{Value: region},
-				},
-				Status: types.ResourceStatusResponse{State: &state},
-			},
-		},
-	}))
-	out, err := runCmdCapture(srv.Client(), []string{"network", "subnet", "list", "vpc-001", "--project-id", "proj-123"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !strings.Contains(out, "sub-001") {
-		t.Errorf("expected ID in output, got: %s", out)
-	}
-}
-
-func TestSubnetGetCmd_WithLocationAndStatus(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "sub-001", "my-subnet"
-	region := types.Region("IT-BG")
-	state := types.StateActive
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-		Metadata: types.ResourceMetadataResponse{
-			ID:               &id,
-			Name:             &name,
-			LocationResponse: &types.LocationResponse{Value: region},
-		},
-		Status: types.ResourceStatusResponse{State: &state},
-	}))
-	out, err := runCmdCapture(srv.Client(), []string{"network", "subnet", "get", "vpc-001", "sub-001", "--project-id", "proj-123"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !strings.Contains(out, "sub-001") {
-		t.Errorf("expected ID in output, got: %s", out)
-	}
-}
-
-func TestSubnetGetCmd_WithDHCPAndNetwork(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "sub-001", "my-subnet"
-	region := types.Region("IT-BG")
-	uri := "/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001"
-	state := types.StateActive
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-		Metadata: types.ResourceMetadataResponse{
-			ID:               &id,
-			Name:             &name,
-			URI:              &uri,
-			LocationResponse: &types.LocationResponse{Value: region},
-		},
-		Properties: types.SubnetPropertiesResponse{
-			Type:    types.SubnetTypeAdvanced,
-			Network: &types.SubnetNetworkCommon{Address: "10.0.1.0/24"},
-			DHCP: &types.SubnetDHCPCommon{
-				Enabled: true,
-				Routes:  []types.SubnetDHCPRouteCommon{{Address: "10.0.0.0/8", Gateway: "10.0.1.1"}},
-				DNS:     []string{"8.8.8.8", "8.8.4.4"},
-			},
-		},
-		Status: types.ResourceStatusResponse{State: &state},
-	}))
-	out, err := runCmdCapture(srv.Client(), []string{"network", "subnet", "get", "vpc-001", "sub-001", "--project-id", "proj-123"})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !strings.Contains(out, "sub-001") {
-		t.Errorf("expected ID in output, got: %s", out)
-	}
-}
-
-func TestSubnetUpdateCmd_WithDHCP(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "sub-001", "my-subnet"
-	state := types.StateActive
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Properties: types.SubnetPropertiesResponse{
-			Type:    types.SubnetTypeAdvanced,
-			Network: &types.SubnetNetworkCommon{Address: "10.0.1.0/24"},
-			DHCP: &types.SubnetDHCPCommon{
-				Enabled: true,
-				Routes:  []types.SubnetDHCPRouteCommon{{Address: "10.0.0.0/8", Gateway: "10.0.1.1"}},
-				DNS:     []string{"8.8.8.8"},
-			},
-		},
-		Status: types.ResourceStatusResponse{State: &state},
-	}))
-	updID, updName := "sub-001", "my-subnet"
-	srv.OnPut("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-001", jsonResponse(200, types.SubnetResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &updID, Name: &updName},
-		Properties: types.SubnetPropertiesResponse{
-			Network: &types.SubnetNetworkCommon{Address: "10.0.1.0/24"},
-		},
-		Status: types.ResourceStatusResponse{State: &state},
-	}))
-	out, err := runCmdCapture(srv.Client(), []string{
-		"network", "subnet", "update", "vpc-001", "sub-001",
-		"--project-id", "proj-123",
-		"--dhcp-enabled",
-		"--dhcp-routes", "192.168.0.0/16:10.0.1.254",
-		"--dhcp-dns", "1.1.1.1",
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !strings.Contains(out, "sub-001") {
-		t.Errorf("expected ID in output, got: %s", out)
-	}
-}
-
-// =============================================================================
-// Layer 1 — Validate() tests (pure-Go, no SDK, no httptest)
-// =============================================================================
+// ─── Layer 1: Validate ───────────────────────────────────────────────────────
 
 func validNetworkSubnetCreateArgs() NetworkSubnetCreateArgs {
-	return NetworkSubnetCreateArgs{
-		ProjectID: "proj-123",
-		VPCID:     "vpc-001",
-		Name:      "my-subnet",
-		Region:    aruba.RegionITBGBergamo,
-	}
+	return NetworkSubnetCreateArgs{ProjectID: "proj-123", VPCID: "vpc-001", Name: "my-subnet", CIDR: "10.0.1.0/24"}
 }
 
 func TestNetworkSubnetCreateArgs_Validate(t *testing.T) {
 	tests := []struct {
 		name        string
 		mutate      func(*NetworkSubnetCreateArgs)
-		wantErr     bool
 		errContains string
 	}{
-		{
-			name:    "happy path",
-			wantErr: false,
-		},
-		{
-			name:        "invalid region",
-			mutate:      func(a *NetworkSubnetCreateArgs) { a.Region = "ZZ-Invalid" },
-			wantErr:     true,
-			errContains: "--region",
-		},
-		{
-			name:        "name too short",
-			mutate:      func(a *NetworkSubnetCreateArgs) { a.Name = "ab" },
-			wantErr:     true,
-			errContains: "--name must be at least 3 characters",
-		},
-		{
-			name:        "CIDR without dhcp-enabled",
-			mutate:      func(a *NetworkSubnetCreateArgs) { a.CIDR = "10.0.1.0/24"; a.DHCPEnabled = false },
-			wantErr:     true,
-			errContains: "--dhcp-enabled is required",
-		},
-		{
-			name:    "CIDR with dhcp-enabled is valid",
-			mutate:  func(a *NetworkSubnetCreateArgs) { a.CIDR = "10.0.1.0/24"; a.DHCPEnabled = true },
-			wantErr: false,
-		},
+		{name: "valid"},
+		{name: "explicit gateway", mutate: func(a *NetworkSubnetCreateArgs) { a.GatewayMode, a.GatewayIP = "Explicit", "10.0.1.1" }},
+		{name: "ip implies explicit", mutate: func(a *NetworkSubnetCreateArgs) { a.GatewayIP = "10.0.1.1" }},
+		{name: "missing vpc", mutate: func(a *NetworkSubnetCreateArgs) { a.VPCID = "" }, errContains: "VPC ID is required"},
+		{name: "missing cidr", mutate: func(a *NetworkSubnetCreateArgs) { a.CIDR = "" }, errContains: "--cidr"},
+		{name: "bad mode", mutate: func(a *NetworkSubnetCreateArgs) { a.GatewayMode = "Manual" }, errContains: "--gateway-mode"},
+		{name: "explicit without ip", mutate: func(a *NetworkSubnetCreateArgs) { a.GatewayMode = "Explicit" }, errContains: "requires --gateway-ip"},
+		{name: "ip with auto", mutate: func(a *NetworkSubnetCreateArgs) { a.GatewayMode, a.GatewayIP = "Auto", "10.0.1.1" }, errContains: "--gateway-ip requires"},
+		{name: "none with router", mutate: func(a *NetworkSubnetCreateArgs) { a.GatewayMode, a.RouterID = "None", "rt-001" }, errContains: "--router-id cannot"},
+		{name: "bad range", mutate: func(a *NetworkSubnetCreateArgs) { a.DHCPRanges = []string{"10.0.1.10"} }, errContains: "--dhcp-range"},
+		{name: "bad route", mutate: func(a *NetworkSubnetCreateArgs) { a.DHCPRoutes = []string{"nohop"} }, errContains: "--dhcp-routes"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -742,80 +49,329 @@ func TestNetworkSubnetCreateArgs_Validate(t *testing.T) {
 			if tc.mutate != nil {
 				tc.mutate(&args)
 			}
-			err := args.Validate()
-			if tc.wantErr {
-				if err == nil {
-					t.Fatal("expected error, got nil")
-				}
-				if tc.errContains != "" && !strings.Contains(err.Error(), tc.errContains) {
-					t.Errorf("error %q does not contain %q", err.Error(), tc.errContains)
-				}
-			} else if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
+			checkErr(t, args.Validate(), tc.errContains != "", tc.errContains)
 		})
 	}
 }
 
-// =============================================================================
-// Layer 2 — Operation function tests (httptest harness, bypasses RunE)
-// =============================================================================
+func TestNetworkSubnetOtherArgs_Validate(t *testing.T) {
+	checkErr(t, (&NetworkSubnetGetArgs{VPCID: "v"}).Validate(), true, "subnet ID is required")
+	checkErr(t, (&NetworkSubnetGetArgs{SubnetID: "s"}).Validate(), true, "VPC ID is required")
+	checkErr(t, (&NetworkSubnetDeleteArgs{VPCID: "v"}).Validate(), true, "subnet ID is required")
+	checkErr(t, (&NetworkSubnetListArgs{ProjectID: "p"}).Validate(), true, "VPC ID is required")
+	base := NetworkSubnetUpdateArgs{VPCID: "v", SubnetID: "s"}
+	checkErr(t, base.Validate(), true, "at least one of")
+	u := base
+	u.RouterID, u.DisconnectRouter = "rt", true
+	checkErr(t, u.Validate(), true, "mutually exclusive")
+	u = base
+	u.RoutesChanged, u.DHCPRoutes = true, []string{"bad"}
+	checkErr(t, u.Validate(), true, "--dhcp-routes")
+	u = base
+	u.DNSChanged = true
+	checkErr(t, u.Validate(), false, "")
+}
 
-func TestNetworkSubnetCreate_HappyPath(t *testing.T) {
+// ─── Layer 2: operations ─────────────────────────────────────────────────────
+
+func TestNetworkSubnetCreate_Body(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*NetworkSubnetCreateArgs)
+		check  func(*testing.T, map[string]any)
+	}{
+		{
+			name: "auto gateway with router and dhcp",
+			mutate: func(a *NetworkSubnetCreateArgs) {
+				a.RouterID = "rt-001"
+				a.DHCPRanges = []string{"10.0.1.10-10.0.1.100"}
+				a.DHCPDNSServers = []string{"1.1.1.1", "8.8.8.8"}
+				a.DHCPRoutes = []string{"192.168.0.0/24:10.0.1.254"}
+			},
+			check: func(t *testing.T, body map[string]any) {
+				wantJSON(t, body, "10.0.1.0/24", "properties", "cidr")
+				wantJSON(t, body, "Auto", "properties", "gateway", "mode")
+				wantJSON(t, body, netV2Path("vpcs", "vpc-001", "routers", "rt-001"), "properties", "router", "uri")
+				wantJSON(t, body, []map[string]string{{"start": "10.0.1.10", "end": "10.0.1.100"}}, "properties", "dhcp", "allocationRanges")
+				wantJSON(t, body, []string{"1.1.1.1", "8.8.8.8"}, "properties", "dhcp", "dnsServers")
+				wantJSON(t, body, []map[string]string{{"destination": "192.168.0.0/24", "nextHop": "10.0.1.254"}}, "properties", "dhcp", "hostRoutes")
+			},
+		},
+		{
+			name:   "explicit gateway",
+			mutate: func(a *NetworkSubnetCreateArgs) { a.GatewayIP = "10.0.1.1" },
+			check: func(t *testing.T, body map[string]any) {
+				wantJSON(t, body, "Explicit", "properties", "gateway", "mode")
+				wantJSON(t, body, "10.0.1.1", "properties", "gateway", "ip")
+				if hasJSONKey(body, "properties", "router") {
+					t.Error("router must be omitted when --router-id is not set")
+				}
+			},
+		},
+		{
+			name:   "no gateway",
+			mutate: func(a *NetworkSubnetCreateArgs) { a.GatewayMode = "None" },
+			check: func(t *testing.T, body map[string]any) {
+				wantJSON(t, body, "None", "properties", "gateway", "mode")
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newArubaTestServer(t)
+			rec := &netV2Recorder{}
+			srv.OnPost(netV2Path("vpcs", "vpc-001", "subnets"), rec.handler(200, subnetV2Item("sub-001", "InCreation")))
+			args := validNetworkSubnetCreateArgs()
+			tc.mutate(&args)
+			var err error
+			out := captureStdout(func() { err = NetworkSubnetCreate(context.Background(), srv.Client(), args) })
+			checkErr(t, err, false, "")
+			wantOut(t, out, "sub-001")
+			rec.assertV2(t)
+			tc.check(t, rec.last(t))
+		})
+	}
+}
+
+func TestNetworkSubnetCreate_WaitAndError(t *testing.T) {
 	srv := newArubaTestServer(t)
-	id, name := "sub-new", "my-subnet"
-	srv.OnPost("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", jsonResponse(200, types.SubnetResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-	}))
+	srv.OnPost(netV2Path("vpcs", "vpc-001", "subnets"), jsonResponse(200, subnetV2Item("sub-001", "InCreation")))
+	srv.OnGet(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), jsonResponse(200, subnetV2Item("sub-001", "Active")))
+	args := validNetworkSubnetCreateArgs()
+	args.Wait = true
+	var err error
+	captureStdout(func() { err = NetworkSubnetCreate(waitCtx(t), srv.Client(), args) })
+	checkErr(t, err, false, "")
 
+	srv2 := newArubaTestServer(t)
+	srv2.OnPost(netV2Path("vpcs", "vpc-001", "subnets"), errorResponse(400, "Bad Request", "cidr outside vpc"))
+	checkErr(t, NetworkSubnetCreate(context.Background(), srv2.Client(), validNetworkSubnetCreateArgs()), true, "cidr outside vpc")
+}
+
+func TestNetworkSubnetGet(t *testing.T) {
+	srv := newArubaTestServer(t)
+	srv.OnGet(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), jsonResponse(200, subnetV2Item("sub-001", "Active")))
+	var err error
 	out := captureStdout(func() {
-		err := NetworkSubnetCreate(context.Background(), srv.Client(), validNetworkSubnetCreateArgs())
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		err = NetworkSubnetGet(context.Background(), srv.Client(), NetworkSubnetGetArgs{ProjectID: "proj-123", VPCID: "vpc-001", SubnetID: "sub-001"})
 	})
-	if !strings.Contains(out, "sub-new") {
-		t.Errorf("expected ID in output, got: %s", out)
+	checkErr(t, err, false, "")
+	wantOut(t, out, "sub-001", "10.0.1.0/24", "Auto", "rt-001", "10.0.1.10-10.0.1.100", "1.1.1.1", "192.168.0.0/24:10.0.1.254")
+}
+
+func TestNetworkSubnetUpdate(t *testing.T) {
+	tests := []struct {
+		name  string
+		args  NetworkSubnetUpdateArgs
+		check func(*testing.T, map[string]any)
+	}{
+		{
+			name: "tags keep the rest",
+			args: NetworkSubnetUpdateArgs{Tags: []string{"x=y"}, TagsChanged: true},
+			check: func(t *testing.T, body map[string]any) {
+				wantJSON(t, body, "my-subnet", "metadata", "name")
+				wantJSON(t, body, []string{"x=y"}, "metadata", "tags")
+				wantJSON(t, body, netV2Path("vpcs", "vpc-001", "routers", "rt-001"), "properties", "router", "uri")
+				wantJSON(t, body, []string{"1.1.1.1"}, "properties", "dhcp", "dnsServers")
+				wantJSON(t, body, "10.0.1.0/24", "properties", "cidr")
+			},
+		},
+		{
+			name: "disconnect router",
+			args: NetworkSubnetUpdateArgs{DisconnectRouter: true},
+			check: func(t *testing.T, body map[string]any) {
+				if uri := jsonPath(body, "properties", "router", "uri"); uri != nil && uri != "" {
+					t.Errorf("router must be removed, got %v", uri)
+				}
+			},
+		},
+		{
+			name: "connect another router",
+			args: NetworkSubnetUpdateArgs{RouterID: "rt-002"},
+			check: func(t *testing.T, body map[string]any) {
+				wantJSON(t, body, netV2Path("vpcs", "vpc-001", "routers", "rt-002"), "properties", "router", "uri")
+			},
+		},
+		{
+			name: "replace dns and routes",
+			args: NetworkSubnetUpdateArgs{DNSChanged: true, DHCPDNSServers: []string{"9.9.9.9"}, RoutesChanged: true, DHCPRoutes: []string{"172.16.0.0/16:10.0.1.253"}},
+			check: func(t *testing.T, body map[string]any) {
+				wantJSON(t, body, []string{"9.9.9.9"}, "properties", "dhcp", "dnsServers")
+				wantJSON(t, body, []map[string]string{{"destination": "172.16.0.0/16", "nextHop": "10.0.1.253"}}, "properties", "dhcp", "hostRoutes")
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newArubaTestServer(t)
+			rec := &netV2Recorder{}
+			srv.OnGet(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), jsonResponse(200, subnetV2Item("sub-001", "Active")))
+			srv.OnPut(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), rec.handler(200, subnetV2Item("sub-001", "Active")))
+			args := tc.args
+			args.ProjectID, args.VPCID, args.SubnetID = "proj-123", "vpc-001", "sub-001"
+			var err error
+			captureStdout(func() { err = NetworkSubnetUpdate(context.Background(), srv.Client(), args) })
+			checkErr(t, err, false, "")
+			rec.assertV2(t)
+			tc.check(t, rec.last(t))
+		})
 	}
 }
 
-func TestNetworkSubnetCreate_APIError(t *testing.T) {
+func TestNetworkSubnetUpdate_InCreationAndWait(t *testing.T) {
 	srv := newArubaTestServer(t)
-	srv.OnPost("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", errorResponse(500, "Internal Server Error", "quota exceeded"))
+	srv.OnGet(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), jsonResponse(200, subnetV2Item("sub-001", "InCreation")))
+	err := NetworkSubnetUpdate(context.Background(), srv.Client(), NetworkSubnetUpdateArgs{ProjectID: "proj-123", VPCID: "vpc-001", SubnetID: "sub-001", TagsChanged: true})
+	checkErr(t, err, true, "InCreation")
 
-	err := NetworkSubnetCreate(context.Background(), srv.Client(), validNetworkSubnetCreateArgs())
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if !strings.Contains(err.Error(), "creating subnet") {
-		t.Errorf("error %q does not contain 'creating subnet'", err.Error())
-	}
+	srv2 := newArubaTestServer(t)
+	srv2.OnGet(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), jsonResponse(200, subnetV2Item("sub-001", "Failed")))
+	srv2.OnPut(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), jsonResponse(200, subnetV2Item("sub-001", "Updating")))
+	captureStdout(func() {
+		err = NetworkSubnetUpdate(waitCtx(t), srv2.Client(), NetworkSubnetUpdateArgs{ProjectID: "proj-123", VPCID: "vpc-001", SubnetID: "sub-001", TagsChanged: true, Wait: true})
+	})
+	checkErr(t, err, true, "")
 }
 
-func TestNetworkSubnetCreateRun_ValidationError(t *testing.T) {
+func TestNetworkSubnetDeleteAndList(t *testing.T) {
 	srv := newArubaTestServer(t)
-	err := runCmd(srv.Client(), []string{"network", "subnet", "create", "vpc-001", "--project-id", "proj-123", "--name", "x", "--region", "ITBG-Bergamo"})
-	if err == nil {
-		t.Fatal("expected validation error")
-	}
-	if !strings.Contains(err.Error(), "checking args") {
-		t.Errorf("expected 'checking args', got: %v", err)
-	}
+	rec := &netV2Recorder{}
+	srv.OnDelete(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), rec.handler(204, nil))
+	srv.OnGet(netV2Path("vpcs", "vpc-001", "subnets"), rec.handler(200, netV2List(subnetV2Item("sub-001", "Active"))))
+	var err error
+	captureStdout(func() {
+		err = NetworkSubnetDelete(context.Background(), srv.Client(), NetworkSubnetDeleteArgs{ProjectID: "proj-123", VPCID: "vpc-001", SubnetID: "sub-001"})
+	})
+	checkErr(t, err, false, "")
+	out := captureStdout(func() {
+		err = NetworkSubnetList(context.Background(), srv.Client(), NetworkSubnetListArgs{ProjectID: "proj-123", VPCID: "vpc-001"})
+	})
+	checkErr(t, err, false, "")
+	wantOut(t, out, "sub-001", "10.0.1.0/24")
+	rec.assertV2(t)
+
+	srv2 := newArubaTestServer(t)
+	srv2.OnGet(netV2Path("vpcs", "vpc-001", "subnets"), jsonResponse(200, netV2List()))
+	out = captureStdout(func() {
+		_ = NetworkSubnetList(context.Background(), srv2.Client(), NetworkSubnetListArgs{ProjectID: "proj-123", VPCID: "vpc-001"})
+	})
+	wantOut(t, out, "No subnets found")
 }
 
-func TestNetworkSubnetListRun_NoProjectID(t *testing.T) {
-	origHome := os.Getenv("HOME")
-	origUP := os.Getenv("USERPROFILE")
-	tmp := t.TempDir()
-	os.Setenv("HOME", tmp)
-	os.Setenv("USERPROFILE", tmp)
-	defer func() {
-		os.Setenv("HOME", origHome)
-		os.Setenv("USERPROFILE", origUP)
-	}()
-	srv := newArubaTestServer(t)
-	err := runCmd(srv.Client(), []string{"network", "subnet", "list", "vpc-001"})
-	if err == nil {
-		t.Fatal("expected error")
+// ─── Layer 3: Cobra commands ─────────────────────────────────────────────────
+
+func TestSubnetCmd(t *testing.T) {
+	tests := []struct {
+		name        string
+		args        []string
+		setupSrv    func(*arubaTestServer, *netV2Recorder)
+		wantErr     bool
+		errContains string
+		check       func(*testing.T, *netV2Recorder, string)
+	}{
+		{
+			name: "create with flags",
+			args: []string{"network", "subnet", "create", "vpc-001", "--project-id", "proj-123", "--name", "my-subnet", "--cidr", "10.0.1.0/24",
+				"--gateway-ip", "10.0.1.1", "--router-id", "rt-001", "--dhcp-range", "10.0.1.10-10.0.1.100", "--dhcp-dns", "1.1.1.1", "--dhcp-routes", "0.0.0.0/0:10.0.1.254"},
+			setupSrv: func(srv *arubaTestServer, rec *netV2Recorder) {
+				srv.OnPost(netV2Path("vpcs", "vpc-001", "subnets"), rec.handler(200, subnetV2Item("sub-001", "InCreation")))
+			},
+			check: func(t *testing.T, rec *netV2Recorder, out string) {
+				wantOut(t, out, "sub-001")
+				wantJSON(t, rec.last(t), "Explicit", "properties", "gateway", "mode")
+			},
+		},
+		{
+			name:    "create requires vpc arg",
+			args:    []string{"network", "subnet", "create", "--project-id", "proj-123", "--name", "my-subnet", "--cidr", "10.0.1.0/24"},
+			wantErr: true,
+		},
+		{
+			name: "get",
+			args: []string{"network", "subnet", "get", "vpc-001", "sub-001", "--project-id", "proj-123"},
+			setupSrv: func(srv *arubaTestServer, rec *netV2Recorder) {
+				srv.OnGet(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), rec.handler(200, subnetV2Item("sub-001", "Active")))
+			},
+			check: func(t *testing.T, _ *netV2Recorder, out string) { wantOut(t, out, "Subnet Details", "10.0.1.0/24") },
+		},
+		{
+			name: "update disconnect router",
+			args: []string{"network", "subnet", "update", "vpc-001", "sub-001", "--project-id", "proj-123", "--disconnect-router"},
+			setupSrv: func(srv *arubaTestServer, rec *netV2Recorder) {
+				srv.OnGet(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), jsonResponse(200, subnetV2Item("sub-001", "Active")))
+				srv.OnPut(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), rec.handler(200, subnetV2Item("sub-001", "Active")))
+			},
+			check: func(t *testing.T, rec *netV2Recorder, _ string) {
+				if uri := jsonPath(rec.last(t), "properties", "router", "uri"); uri != nil && uri != "" {
+					t.Errorf("router must be removed, got %v", uri)
+				}
+			},
+		},
+		{
+			name: "update clears dns with empty value",
+			args: []string{"network", "subnet", "update", "vpc-001", "sub-001", "--project-id", "proj-123", "--dhcp-dns", ""},
+			setupSrv: func(srv *arubaTestServer, rec *netV2Recorder) {
+				srv.OnGet(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), jsonResponse(200, subnetV2Item("sub-001", "Active")))
+				srv.OnPut(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), rec.handler(200, subnetV2Item("sub-001", "Active")))
+			},
+			check: func(t *testing.T, rec *netV2Recorder, _ string) {
+				if dns, ok := jsonPath(rec.last(t), "properties", "dhcp", "dnsServers").([]any); ok && len(dns) > 0 {
+					t.Errorf("dns servers must be cleared, got %v", dns)
+				}
+			},
+		},
+		{
+			name:        "update rejects --name",
+			args:        []string{"network", "subnet", "update", "vpc-001", "sub-001", "--project-id", "proj-123", "--name", "renamed"},
+			wantErr:     true,
+			errContains: "unknown flag",
+		},
+		{
+			name:        "update router flags are exclusive",
+			args:        []string{"network", "subnet", "update", "vpc-001", "sub-001", "--project-id", "proj-123", "--router-id", "rt-002", "--disconnect-router"},
+			wantErr:     true,
+			errContains: "mutually exclusive",
+		},
+		{
+			name: "delete --yes",
+			args: []string{"network", "subnet", "delete", "vpc-001", "sub-001", "--project-id", "proj-123", "-y"},
+			setupSrv: func(srv *arubaTestServer, rec *netV2Recorder) {
+				srv.OnDelete(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), rec.handler(204, nil))
+			},
+			check: func(t *testing.T, rec *netV2Recorder, _ string) {
+				if rec.count() != 1 {
+					t.Errorf("expected one DELETE, got %d", rec.count())
+				}
+			},
+		},
+		{
+			name: "delete --dry-run",
+			args: []string{"network", "subnet", "delete", "vpc-001", "sub-001", "--project-id", "proj-123", "-y", "--dry-run"},
+			setupSrv: func(srv *arubaTestServer, rec *netV2Recorder) {
+				srv.OnGet(netV2Path("vpcs", "vpc-001", "subnets", "sub-001"), rec.handler(200, subnetV2Item("sub-001", "Active")))
+			},
+		},
+		{
+			name: "list",
+			args: []string{"network", "subnet", "list", "vpc-001", "--project-id", "proj-123"},
+			setupSrv: func(srv *arubaTestServer, rec *netV2Recorder) {
+				srv.OnGet(netV2Path("vpcs", "vpc-001", "subnets"), rec.handler(200, netV2List(subnetV2Item("sub-001", "Active"))))
+			},
+			check: func(t *testing.T, _ *netV2Recorder, out string) { wantOut(t, out, "sub-001") },
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newArubaTestServer(t)
+			rec := &netV2Recorder{}
+			if tc.setupSrv != nil {
+				tc.setupSrv(srv, rec)
+			}
+			out, err := runCmdCapture(srv.Client(), tc.args)
+			checkErr(t, err, tc.wantErr, tc.errContains)
+			if tc.check != nil {
+				tc.check(t, rec, out)
+			}
+		})
 	}
 }

@@ -25,12 +25,14 @@ Manage virtual private clouds, networking, and security.
 
 - [VPC](resources/network/vpc.md) - Virtual Private Clouds
 - [Subnet](resources/network/subnet.md) - Network subnets
+- [Router](resources/network/router.md) - VPC routers
+- [Internet Gateway](resources/network/internetgateway.md) - External network access
+- [Network Interface](resources/network/networkinterface.md) - Ports on subnets
 - [Security Group](resources/network/securitygroup.md) - Security groups
 - [Security Rule](resources/network/securityrule.md) - Firewall rules
 - [Elastic IP](resources/network/elasticip.md) - Public IP addresses
 - [Load Balancer](resources/network/loadbalancer.md) - Load balancing
 - [VPC Peering](resources/network/vpcpeering.md) - VPC connections
-- [VPC Peering Route](resources/network/vpcpeeringroute.md) - Peering routes
 - [VPN Tunnel](resources/network/vpntunnel.md) - VPN connections
 - [VPN Route](resources/network/vpnroute.md) - VPN routing
 

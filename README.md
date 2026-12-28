@@ -30,7 +30,7 @@ A single, unified command-line interface for managing the full range of Aruba Cl
 | **Management** | Projects |
 | **Compute** | Cloud Servers, Key Pairs |
 | **Storage** | Block Storage, Snapshots, Backups, Restores |
-| **Network** | VPC, Subnet, Security Group, Security Rule, Elastic IP, Load Balancer, VPC Peering, VPN Tunnel, VPN Route |
+| **Network** | VPC, Subnet, Router, Internet Gateway, Network Interface, Security Group, Security Rule, Elastic IP, VPC Peering (Network V2); Load Balancer, VPN Tunnel, VPN Route |
 | **Container** | Kubernetes as a Service (KaaS), Container Registry |
 | **Database** | DBaaS instances, Databases, Users, Grants, Backups |
 | **Security** | KMS Instances, Cryptographic Keys, KMIP Services |

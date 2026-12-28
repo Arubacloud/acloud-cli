@@ -25,89 +25,6 @@ func waitCtx(t *testing.T) context.Context {
 	return ctx
 }
 
-// ─── VPC create + update ─────────────────────────────────────────────────────
-
-func TestNetworkVPCCreate_Wait_ReachesActive(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "vpc-w1", "wait-vpc"
-	state := types.StateActive
-
-	srv.OnPost("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-w1", jsonResponse(200, types.VPCResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-
-	args := validNetworkVPCCreateArgs()
-	args.Wait = true
-	if err := NetworkVPCCreate(waitCtx(t), srv.Client(), args); err != nil {
-		t.Errorf("NetworkVPCCreate with Wait=true: %v", err)
-	}
-}
-
-func TestNetworkVPCCreate_Wait_FailureState(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "vpc-w2", "fail-vpc"
-	createState := types.StateActive
-	getState := types.StateFailed
-
-	srv.OnPost("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &createState},
-	}))
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-w2", jsonResponse(200, types.VPCResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &getState},
-	}))
-
-	args := validNetworkVPCCreateArgs()
-	args.Wait = true
-	if err := NetworkVPCCreate(waitCtx(t), srv.Client(), args); err == nil {
-		t.Error("expected error for Failed state, got nil")
-	}
-}
-
-func TestNetworkVPCCreate_Wait_AsyncPath(t *testing.T) {
-	// When create returns nil response, the async message is printed and wait is skipped.
-	srv := newArubaTestServer(t)
-	// Return nil body so SDK treats the response as async (no ID available).
-	srv.OnPost("/projects/proj-123/providers/Aruba.Network/vpcs",
-		jsonResponse(200, types.VPCResponse{Metadata: types.ResourceMetadataResponse{}}))
-
-	args := validNetworkVPCCreateArgs()
-	args.Wait = true
-	// No error expected — async path skips wait block when id==""
-	_ = NetworkVPCCreate(waitCtx(t), srv.Client(), args)
-}
-
-func TestNetworkVPCUpdate_Wait_ReachesActive(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "vpc-w3", "wait-vpc-upd"
-	state := types.StateActive
-
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-w3", jsonResponse(200, types.VPCResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-	srv.OnPut("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-w3", jsonResponse(200, types.VPCResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-
-	err := NetworkVPCUpdate(waitCtx(t), srv.Client(), NetworkVPCUpdateArgs{
-		ProjectID: "proj-123",
-		ID:        "vpc-w3",
-		Name:      "new-name",
-		Wait:      true,
-	})
-	if err != nil {
-		t.Errorf("NetworkVPCUpdate with Wait=true: %v", err)
-	}
-}
-
 // ─── KMS create + update ─────────────────────────────────────────────────────
 
 func TestSecurityKMSCreate_Wait_ReachesActive(t *testing.T) {
@@ -239,24 +156,6 @@ func TestContainerRegistryCreate_Wait_ReachesActive(t *testing.T) {
 // These use runCmd so all flags are registered from init(); we don't care
 // about the result — only that the flag-read path is hit.
 
-func TestWaitFlag_CLI_VPC(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "vpc-cli-w", "cli-vpc"
-	state := types.StateActive
-	srv.OnPost("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-cli-w", jsonResponse(200, types.VPCResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-	runCmd(srv.Client(), []string{
-		"network", "vpc", "create",
-		"--project-id", "proj-123", "--name", "cli-vpc", "--region", "IT-BG", "--wait",
-	})
-}
-
 func TestWaitFlag_CLI_BlockStorage(t *testing.T) {
 	srv := newArubaTestServer(t)
 	srv.OnPost("/projects/proj-123/providers/Aruba.Storage/blockStorages",
@@ -310,148 +209,6 @@ func TestWaitFlag_CLI_KMS(t *testing.T) {
 		"--project-id", "proj-123", "--name", "cli-kms", "--region", "IT-BG",
 		"--billing-period", "Hour", "--wait",
 	})
-}
-
-// ─── Subnet create + update ───────────────────────────────────────────────────
-
-func TestNetworkSubnetCreate_Wait_ReachesActive(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "sub-w1", "wait-subnet"
-	state := types.StateActive
-
-	srv.OnPost("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", jsonResponse(200, types.SubnetResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-w1", jsonResponse(200, types.SubnetResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-
-	args := validNetworkSubnetCreateArgs()
-	args.Wait = true
-	if err := NetworkSubnetCreate(waitCtx(t), srv.Client(), args); err != nil {
-		t.Errorf("NetworkSubnetCreate with Wait=true: %v", err)
-	}
-}
-
-func TestNetworkSubnetUpdate_Wait_ReachesActive(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "sub-w2", "wait-subnet-upd"
-	state := types.StateActive
-
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-w2", jsonResponse(200, types.SubnetResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-	srv.OnPut("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sub-w2", jsonResponse(200, types.SubnetResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-
-	err := NetworkSubnetUpdate(waitCtx(t), srv.Client(), NetworkSubnetUpdateArgs{
-		ProjectID: "proj-123",
-		VPCID:     "vpc-001",
-		SubnetID:  "sub-w2",
-		Name:      "new-subnet-name",
-		Wait:      true,
-	})
-	if err != nil {
-		t.Errorf("NetworkSubnetUpdate with Wait=true: %v", err)
-	}
-}
-
-// ─── SecurityGroup create + update ───────────────────────────────────────────
-
-func TestNetworkSecurityGroupCreate_Wait_ReachesActive(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "sg-w1", "wait-sg"
-	state := types.StateActive
-
-	srv.OnPost("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/securityGroups", jsonResponse(200, types.SecurityGroupResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/securityGroups/sg-w1", jsonResponse(200, types.SecurityGroupResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-
-	err := NetworkSecurityGroupCreate(waitCtx(t), srv.Client(), NetworkSecurityGroupCreateArgs{
-		ProjectID: "proj-123", VPCID: "vpc-001", Name: "wait-sg", Wait: true,
-	})
-	if err != nil {
-		t.Errorf("NetworkSecurityGroupCreate with Wait=true: %v", err)
-	}
-}
-
-func TestNetworkSecurityGroupUpdate_Wait_ReachesActive(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "sg-w2", "wait-sg-upd"
-	state := types.StateActive
-
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/securityGroups/sg-w2", jsonResponse(200, types.SecurityGroupResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-	srv.OnPut("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/securityGroups/sg-w2", jsonResponse(200, types.SecurityGroupResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-
-	err := NetworkSecurityGroupUpdate(waitCtx(t), srv.Client(), NetworkSecurityGroupUpdateArgs{
-		ProjectID: "proj-123", VPCID: "vpc-001", SGID: "sg-w2",
-		Name: "new-sg-name", Wait: true,
-	})
-	if err != nil {
-		t.Errorf("NetworkSecurityGroupUpdate with Wait=true: %v", err)
-	}
-}
-
-// ─── ElasticIP create + update ────────────────────────────────────────────────
-
-func TestNetworkElasticIPCreate_Wait_ReachesActive(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "eip-w1", "wait-eip"
-	state := types.StateActive
-
-	srv.OnPost("/projects/proj-123/providers/Aruba.Network/elasticIps", jsonResponse(200, types.ElasticIPResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/elasticIps/eip-w1", jsonResponse(200, types.ElasticIPResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-
-	args := validNetworkElasticIPCreateArgs()
-	args.Wait = true
-	if err := NetworkElasticIPCreate(waitCtx(t), srv.Client(), args); err != nil {
-		t.Errorf("NetworkElasticIPCreate with Wait=true: %v", err)
-	}
-}
-
-func TestNetworkElasticIPUpdate_Wait_ReachesActive(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "eip-w2", "wait-eip-upd"
-	state := types.StateActive
-
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/elasticIps/eip-w2", jsonResponse(200, types.ElasticIPResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-	srv.OnPut("/projects/proj-123/providers/Aruba.Network/elasticIps/eip-w2", jsonResponse(200, types.ElasticIPResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &state},
-	}))
-
-	err := NetworkElasticIPUpdate(waitCtx(t), srv.Client(), NetworkElasticIPUpdateArgs{
-		ProjectID: "proj-123", ID: "eip-w2",
-		Name: "new-eip-name", Wait: true,
-	})
-	if err != nil {
-		t.Errorf("NetworkElasticIPUpdate with Wait=true: %v", err)
-	}
 }
 
 // ─── VPNTunnel create + update ────────────────────────────────────────────────
@@ -689,29 +446,6 @@ func TestComputeCloudServerUpdate_Wait_FailureState(t *testing.T) {
 	}
 }
 
-func TestNetworkVPCUpdate_Wait_FailureState(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "vpc-wf1", "fail-vpc-upd"
-	putState := types.StateActive
-	getState := types.StateFailed
-
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-wf1", jsonResponse(200, types.VPCResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &getState},
-	}))
-	srv.OnPut("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-wf1", jsonResponse(200, types.VPCResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &putState},
-	}))
-
-	err := NetworkVPCUpdate(waitCtx(t), srv.Client(), NetworkVPCUpdateArgs{
-		ProjectID: "proj-123", ID: "vpc-wf1", Name: "new-name", Wait: true,
-	})
-	if err == nil {
-		t.Error("expected error for Failed state on VPC update, got nil")
-	}
-}
-
 func TestSecurityKMSUpdate_Wait_FailureState(t *testing.T) {
 	srv := newArubaTestServer(t)
 	id, name := "kms-wf1", "fail-kms-upd"
@@ -755,75 +489,6 @@ func TestStorageBlockStorageUpdate_Wait_FailureState(t *testing.T) {
 	})
 	if err == nil {
 		t.Error("expected error for Failed state on BlockStorage update, got nil")
-	}
-}
-
-func TestNetworkSubnetUpdate_Wait_FailureState(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "sn-wf1", "fail-subnet-upd"
-	putState := types.StateActive
-	getState := types.StateFailed
-
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sn-wf1", jsonResponse(200, types.SubnetResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &getState},
-	}))
-	srv.OnPut("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets/sn-wf1", jsonResponse(200, types.SubnetResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &putState},
-	}))
-
-	err := NetworkSubnetUpdate(waitCtx(t), srv.Client(), NetworkSubnetUpdateArgs{
-		ProjectID: "proj-123", VPCID: "vpc-001", SubnetID: "sn-wf1", Name: "new-sn-name", Wait: true,
-	})
-	if err == nil {
-		t.Error("expected error for Failed state on Subnet update, got nil")
-	}
-}
-
-func TestNetworkSecurityGroupUpdate_Wait_FailureState(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "sg-wf1", "fail-sg-upd"
-	putState := types.StateActive
-	getState := types.StateFailed
-
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/securityGroups/sg-wf1", jsonResponse(200, types.SecurityGroupResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &getState},
-	}))
-	srv.OnPut("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/securityGroups/sg-wf1", jsonResponse(200, types.SecurityGroupResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &putState},
-	}))
-
-	err := NetworkSecurityGroupUpdate(waitCtx(t), srv.Client(), NetworkSecurityGroupUpdateArgs{
-		ProjectID: "proj-123", VPCID: "vpc-001", SGID: "sg-wf1", Name: "new-sg-name", Wait: true,
-	})
-	if err == nil {
-		t.Error("expected error for Failed state on SecurityGroup update, got nil")
-	}
-}
-
-func TestNetworkElasticIPUpdate_Wait_FailureState(t *testing.T) {
-	srv := newArubaTestServer(t)
-	id, name := "eip-wf1", "fail-eip-upd"
-	putState := types.StateActive
-	getState := types.StateFailed
-
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/elasticIps/eip-wf1", jsonResponse(200, types.ElasticIPResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &getState},
-	}))
-	srv.OnPut("/projects/proj-123/providers/Aruba.Network/elasticIps/eip-wf1", jsonResponse(200, types.ElasticIPResponse{
-		Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name},
-		Status:   types.ResourceStatusResponse{State: &putState},
-	}))
-
-	err := NetworkElasticIPUpdate(waitCtx(t), srv.Client(), NetworkElasticIPUpdateArgs{
-		ProjectID: "proj-123", ID: "eip-wf1", Name: "new-eip-name", Wait: true,
-	})
-	if err == nil {
-		t.Error("expected error for Failed state on ElasticIP update, got nil")
 	}
 }
 
@@ -931,11 +596,11 @@ func TestWaitFlag_Parse_MissingProjectID(t *testing.T) {
 	}{
 		{
 			name: "vpc create",
-			args: []string{"network", "vpc", "create", "--name", "vpc-a", "--region", "IT-BG", "--wait"},
+			args: []string{"network", "vpc", "create", "--name", "vpc-a", "--cidr", "10.0.0.0/16", "--wait"},
 		},
 		{
 			name: "vpc update",
-			args: []string{"network", "vpc", "update", "vpc-001", "--name", "vpc-b", "--wait"},
+			args: []string{"network", "vpc", "update", "vpc-001", "--tags", "env=dev", "--wait"},
 		},
 		{
 			name: "cloudserver create",
@@ -1073,7 +738,7 @@ func TestWaitParse_CreateUpdate_MissingProjectID(t *testing.T) {
 		}},
 		{name: "securitygroup create", parse: func(cmd *cobra.Command) error {
 			var a NetworkSecurityGroupCreateArgs
-			return a.ParseFromCobraCommand(cmd, nil)
+			return a.ParseFromCobraCommand(cmd)
 		}},
 		{name: "securitygroup update", parse: func(cmd *cobra.Command) error {
 			var a NetworkSecurityGroupUpdateArgs
@@ -1085,7 +750,7 @@ func TestWaitParse_CreateUpdate_MissingProjectID(t *testing.T) {
 		}},
 		{name: "subnet update", parse: func(cmd *cobra.Command) error {
 			var a NetworkSubnetUpdateArgs
-			return a.ParseFromCobraCommand(cmd, []string{"sub-001"})
+			return a.ParseFromCobraCommand(cmd, []string{"vpc-001", "sub-001"})
 		}},
 		{name: "vpc create", parse: func(cmd *cobra.Command) error {
 			var a NetworkVPCCreateArgs

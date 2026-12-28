@@ -36,8 +36,9 @@ acloud [--debug|-d] [--project-id]
 ├── context set/use/current/list/delete
 ├── management project
 ├── storage blockstorage / snapshot / backup / restore
-├── network vpc / subnet / securitygroup / securityrule / elasticip /
-│          loadbalancer / vpntunnel / vpnroute / vpcpeering / vpcpeeringroute
+├── network vpc / subnet / router / internetgateway / networkinterface /
+│          securitygroup / securityrule / elasticip / vpcpeering   (Network V2)
+│          loadbalancer / vpntunnel / vpnroute                     (Network V1 API)
 ├── compute cloudserver / keypair
 ├── container kaas / containerregistry
 ├── database dbaas / dbaas user / dbaas database / backup

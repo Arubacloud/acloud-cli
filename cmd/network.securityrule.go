@@ -2,15 +2,35 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/Arubacloud/sdk-go/pkg/aruba"
 	"github.com/spf13/cobra"
 )
+
+// validRuleDirections is the set of security rule directions.
+var validRuleDirections = []aruba.RuleDirection{
+	aruba.RuleDirectionIngress, // traffic flowing into the resource
+	aruba.RuleDirectionEgress,  // traffic flowing out of the resource
+}
+
+// validRuleProtocols is the set of security rule protocols.
+var validRuleProtocols = []aruba.RuleProtocol{
+	aruba.RuleProtocolANY,
+	aruba.RuleProtocolTCP,
+	aruba.RuleProtocolUDP,
+	aruba.RuleProtocolICMP,
+}
+
+// validRuleIPVersions is the set of security rule IP versions.
+var validRuleIPVersions = []aruba.IPVersion{
+	aruba.IPVersionIPv4,
+	aruba.IPVersionIPv6,
+}
 
 func init() {
 
@@ -18,33 +38,27 @@ func init() {
 	networkCmd.AddCommand(securityruleCmd)
 	securityruleCmd.AddCommand(securityruleCreateCmd)
 	securityruleCmd.AddCommand(securityruleGetCmd)
-	securityruleCmd.AddCommand(securityruleUpdateCmd)
 	securityruleCmd.AddCommand(securityruleDeleteCmd)
 	securityruleCmd.AddCommand(securityruleListCmd)
 
 	// SecurityRule flags
 	securityruleCreateCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
-	securityruleCreateCmd.Flags().String("name", "", "Security Rule Name (required)")
-	securityruleCreateCmd.Flags().String("region", "", "Region code (required)")
+	securityruleCreateCmd.Flags().String("name", "", "Security rule name (required)")
+	securityruleCreateCmd.Flags().String("region", "", "Region code (e.g., ITBG-Bergamo)")
 	securityruleCreateCmd.Flags().StringSlice("tags", []string{}, "Tags (comma-separated)")
 	securityruleCreateCmd.Flags().String("direction", "", "Direction: Ingress or Egress (required)")
 	securityruleCreateCmd.Flags().String("protocol", "", "Protocol: ANY, TCP, UDP, ICMP (required)")
-	securityruleCreateCmd.Flags().String("port", "", "Port: a single numeric port, a port range or * (required for TCP/UDP)")
-	securityruleCreateCmd.Flags().String("target-kind", "", "Target Kind: Ip or SecurityGroup (required)")
-	securityruleCreateCmd.Flags().String("target-value", "", "Target Value: If kind = Ip, the value must be a valid network address in CIDR notation (included 0.0.0.0/0). If kind = SecurityGroup, the value must be a valid URI of any security group within the same VPC (required)")
-	securityruleCreateCmd.Flags().BoolP("verbose", "v", false, "Show detailed debug information")
+	securityruleCreateCmd.Flags().String("ip-version", string(aruba.IPVersionIPv4), "IP version: IPv4 or IPv6")
+	securityruleCreateCmd.Flags().String("port", "", "TCP/UDP port: a single port (e.g. 443) or a range (e.g. 8000-8080); omit for all ports")
+	securityruleCreateCmd.Flags().Int("icmp-type", -1, "ICMP type (only with --protocol ICMP; -1 = any)")
+	securityruleCreateCmd.Flags().Int("icmp-code", -1, "ICMP code (only with --protocol ICMP; -1 = any)")
+	securityruleCreateCmd.Flags().String("remote-cidr", "", "Remote network in CIDR notation, e.g. 0.0.0.0/0 (alternative to --remote-security-group-id)")
+	securityruleCreateCmd.Flags().String("remote-security-group-id", "", "ID of the remote security group (alternative to --remote-cidr)")
 	securityruleCreateCmd.MarkFlagRequired("name")
-	securityruleCreateCmd.MarkFlagRequired("region")
 	securityruleCreateCmd.MarkFlagRequired("direction")
 	securityruleCreateCmd.MarkFlagRequired("protocol")
-	securityruleCreateCmd.MarkFlagRequired("target-kind")
-	securityruleCreateCmd.MarkFlagRequired("target-value")
 
 	securityruleGetCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
-
-	securityruleUpdateCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
-	securityruleUpdateCmd.Flags().String("name", "", "New name for the security rule")
-	securityruleUpdateCmd.Flags().StringSlice("tags", []string{}, "New tags (comma-separated)")
 
 	securityruleDeleteCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 	securityruleDeleteCmd.Flags().BoolP("yes", "y", false, "Skip confirmation prompt")
@@ -56,17 +70,18 @@ func init() {
 
 	// Set up auto-completion for resource IDs
 	securityruleCreateCmd.ValidArgsFunction = completeSecurityRuleCreate
-	securityruleListCmd.ValidArgsFunction = completeSecurityRuleID
+	securityruleListCmd.ValidArgsFunction = completeSecurityRuleCreate
 	securityruleGetCmd.ValidArgsFunction = completeSecurityRuleID
-	securityruleUpdateCmd.ValidArgsFunction = completeSecurityRuleID
 	securityruleDeleteCmd.ValidArgsFunction = completeSecurityRuleID
+}
+
+// securityRuleRef returns the Ref of a Network V2 security rule.
+func securityRuleRef(projectID, sgID, ruleID string) aruba.Ref {
+	return aruba.URI(networkV2Path(projectID, "securityGroups", sgID, "securityRules", ruleID))
 }
 
 func completeSecurityRuleCreate(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if len(args) == 0 {
-		return completeVPCID(cmd, args, toComplete)
-	}
-	if len(args) == 1 {
 		return completeSecurityGroupID(cmd, args, toComplete)
 	}
 	return nil, cobra.ShellCompDirectiveNoFileComp
@@ -74,119 +89,71 @@ func completeSecurityRuleCreate(cmd *cobra.Command, args []string, toComplete st
 
 func completeSecurityRuleID(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if len(args) == 0 {
-		return completeVPCID(cmd, args, toComplete)
-	}
-	if len(args) == 1 {
 		return completeSecurityGroupID(cmd, args, toComplete)
 	}
-	if len(args) > 2 {
+	if len(args) > 1 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-
+	sgID := args[0]
 	projectID, err := GetProjectID(cmd)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-
-	vpcID := args[0]
-	securityGroupID := args[1]
-
-	key := cacheKey("security-rule", projectID, vpcID, securityGroupID)
-	if cached, _ := completionCacheGet(key); cached != nil {
-		return filterCompletions(cached, toComplete), cobra.ShellCompDirectiveNoFileComp
-	}
-
-	client, err := GetArubaClient()
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	ctx := context.Background()
-	list, err := client.FromNetwork().SecurityGroupRules().List(ctx, aruba.SecurityGroupRef(projectID, vpcID, securityGroupID))
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	var completions []string
-	if list != nil {
-		for _, rule := range list.Items() {
-			id := rule.ID()
-			if id != "" {
-				completions = append(completions, fmt.Sprintf("%s\t%s", id, rule.Name()))
-			}
-		}
-	}
-
-	completionCachePut(key, completions)
-	return filterCompletions(completions, toComplete), cobra.ShellCompDirectiveNoFileComp
+	return completeNetworkV2IDs(cacheKey("securityrule2", projectID, sgID), toComplete, func(ctx context.Context, c aruba.Client) ([]*aruba.SecurityRuleV2, error) {
+		return listItems(c.FromNetworkV2().SecurityRules().List(ctx, securityGroupRef(projectID, sgID)))
+	})
 }
 
-// SecurityRule subcommands
 type securityRuleGetView struct {
-	ID, URI, Name, Region, Direction, Protocol, Port, TargetKind, TargetValue string
-	CreatedAt, CreatedBy, Tags, Status                                        string
+	networkV2View
+	Direction, IPVersion, Protocol, Ports, ICMP, Remote string
 }
 
 var securityruleCmd = &cobra.Command{
 	Use:   "securityrule",
 	Short: "Manage security rules",
-	Long:  `Perform CRUD operations on security rules in Aruba Cloud.`,
+	Long: `Create, list, inspect and delete the rules of a Network V2 security group.
+
+Security rules are immutable: to change a rule, delete it and create a new one.`,
 }
 
 var securityruleCreateCmd = &cobra.Command{
-	Use:   "create [vpc-id] [securitygroup-id]",
+	Use:   "create <securitygroup-id>",
 	Short: "Create a new security rule",
-	Long: `Create a new security rule in the specified security group.
+	Long: `Create a new rule in a Network V2 security group.
 
-Valid values:
-  --direction   Ingress (inbound) or Egress (outbound)
-  --protocol    ANY, TCP, UDP, or ICMP
-  --target-kind Ip (CIDR block) or SecurityGroup (another security group ID)
-  --port        Port number or range (e.g., "80", "8000-8080"); omit for ANY/ICMP
+Rules are immutable. --port applies to TCP and UDP, --icmp-type/--icmp-code to
+ICMP. The remote side is either a CIDR (--remote-cidr) or another security
+group of the project (--remote-security-group-id).`,
+	Example: `  # Allow inbound HTTPS from anywhere
+  acloud network securityrule create <sg-id> --name allow-https \
+    --direction Ingress --protocol TCP --port 443 --remote-cidr 0.0.0.0/0
 
-Example target values:
-  --target-kind Ip --target-value 10.0.0.0/8
-  --target-kind SecurityGroup --target-value <sg-id>`,
-	Example: `  # Allow inbound HTTP from any IP
-  acloud network securityrule create <vpc-id> <sg-id> \
-    --name allow-http --region IT-BG \
-    --direction Ingress --protocol TCP --port 80 \
-    --target-kind Ip --target-value 0.0.0.0/0
-
-  # Allow all outbound traffic
-  acloud network securityrule create <vpc-id> <sg-id> \
-    --name allow-all-out --region IT-BG \
-    --direction Egress --protocol ANY \
-    --target-kind Ip --target-value 0.0.0.0/0`,
-	Args: cobra.ExactArgs(2),
+  # Allow all traffic from another security group
+  acloud network securityrule create <sg-id> --name from-web \
+    --direction Ingress --protocol ANY --remote-security-group-id <other-sg-id>`,
+	Args: cobra.ExactArgs(1),
 	RunE: NetworkSecurityRuleCreateRun,
 }
 
 var securityruleGetCmd = &cobra.Command{
-	Use:   "get [vpc-id] [securitygroup-id] [securityrule-id]",
+	Use:   "get <securitygroup-id> <securityrule-id>",
 	Short: "Get security rule details",
-	Args:  cobra.ExactArgs(3),
+	Args:  cobra.ExactArgs(2),
 	RunE:  NetworkSecurityRuleGetRun,
 }
 
 var securityruleListCmd = &cobra.Command{
-	Use:   "list [vpc-id] [securitygroup-id]",
-	Short: "List security rules for a security group",
-	Args:  cobra.ExactArgs(2),
+	Use:   "list <securitygroup-id>",
+	Short: "List the rules of a security group",
+	Args:  cobra.ExactArgs(1),
 	RunE:  NetworkSecurityRuleListRun,
 }
 
-var securityruleUpdateCmd = &cobra.Command{
-	Use:   "update [vpc-id] [securitygroup-id] [securityrule-id]",
-	Short: "Update a security rule",
-	Args:  cobra.ExactArgs(3),
-	RunE:  NetworkSecurityRuleUpdateRun,
-}
-
 var securityruleDeleteCmd = &cobra.Command{
-	Use:   "delete [vpc-id] [securitygroup-id] [securityrule-id]",
+	Use:   "delete <securitygroup-id> <securityrule-id>",
 	Short: "Delete a security rule",
-	Args:  cobra.ExactArgs(3),
+	Args:  cobra.ExactArgs(2),
 	RunE:  NetworkSecurityRuleDeleteRun,
 }
 
@@ -196,44 +163,31 @@ var securityruleDeleteCmd = &cobra.Command{
 
 // NetworkSecurityRuleCreateArgs holds the typed arguments for creating a security rule.
 type NetworkSecurityRuleCreateArgs struct {
-	ProjectID   string
-	VPCID       string
-	SGID        string
-	Name        string
-	Region      aruba.Region
-	Tags        []string
-	Direction   string
-	Protocol    string
-	Port        string
-	TargetKind  string
-	TargetValue string
-	Verbose     bool
+	ProjectID             string
+	SGID                  string
+	Name                  string
+	Region                aruba.Region
+	Tags                  []string
+	Direction             aruba.RuleDirection
+	Protocol              aruba.RuleProtocol
+	IPVersion             aruba.IPVersion
+	Port                  string
+	ICMPType              int
+	ICMPCode              int
+	RemoteCIDR            string
+	RemoteSecurityGroupID string
 }
 
 // NetworkSecurityRuleGetArgs holds the typed arguments for getting a security rule.
 type NetworkSecurityRuleGetArgs struct {
 	ProjectID string
-	VPCID     string
 	SGID      string
 	RuleID    string
-}
-
-// NetworkSecurityRuleUpdateArgs holds the typed arguments for updating a security rule.
-type NetworkSecurityRuleUpdateArgs struct {
-	ProjectID   string
-	VPCID       string
-	SGID        string
-	RuleID      string
-	Name        string
-	Tags        []string
-	TagsChanged bool
-	Debug       bool
 }
 
 // NetworkSecurityRuleDeleteArgs holds the typed arguments for deleting a security rule.
 type NetworkSecurityRuleDeleteArgs struct {
 	ProjectID   string
-	VPCID       string
 	SGID        string
 	RuleID      string
 	DryRun      bool
@@ -243,7 +197,6 @@ type NetworkSecurityRuleDeleteArgs struct {
 // NetworkSecurityRuleListArgs holds the typed arguments for listing security rules.
 type NetworkSecurityRuleListArgs struct {
 	ProjectID string
-	VPCID     string
 	SGID      string
 	CallOpts  []aruba.CallOption
 }
@@ -267,18 +220,6 @@ func NewNetworkSecurityRuleCreateArgsFromCobraCommand(cmd *cobra.Command, cobraA
 // NewNetworkSecurityRuleGetArgsFromCobraCommand parses and validates args for get.
 func NewNetworkSecurityRuleGetArgsFromCobraCommand(cmd *cobra.Command, cobraArgs []string) (*NetworkSecurityRuleGetArgs, error) {
 	args := &NetworkSecurityRuleGetArgs{}
-	if err := args.ParseFromCobraCommand(cmd, cobraArgs); err != nil {
-		return nil, fmt.Errorf("%w: [%w]", ErrParsingFailed, err)
-	}
-	if err := args.Validate(); err != nil {
-		return nil, fmt.Errorf("%w: [%w]", ErrValidationFailed, err)
-	}
-	return args, nil
-}
-
-// NewNetworkSecurityRuleUpdateArgsFromCobraCommand parses and validates args for update.
-func NewNetworkSecurityRuleUpdateArgsFromCobraCommand(cmd *cobra.Command, cobraArgs []string) (*NetworkSecurityRuleUpdateArgs, error) {
-	args := &NetworkSecurityRuleUpdateArgs{}
 	if err := args.ParseFromCobraCommand(cmd, cobraArgs); err != nil {
 		return nil, fmt.Errorf("%w: [%w]", ErrParsingFailed, err)
 	}
@@ -325,10 +266,7 @@ func (a *NetworkSecurityRuleCreateArgs) ParseFromCobraCommand(cmd *cobra.Command
 		errs = append(errs, err)
 	}
 	if len(cobraArgs) > 0 {
-		a.VPCID = cobraArgs[0]
-	}
-	if len(cobraArgs) > 1 {
-		a.SGID = cobraArgs[1]
+		a.SGID = cobraArgs[0]
 	}
 	if a.Name, err = cmd.Flags().GetString("name"); err != nil {
 		errs = append(errs, err)
@@ -341,22 +279,34 @@ func (a *NetworkSecurityRuleCreateArgs) ParseFromCobraCommand(cmd *cobra.Command
 	if a.Tags, err = cmd.Flags().GetStringSlice("tags"); err != nil {
 		errs = append(errs, err)
 	}
-	if a.Direction, err = cmd.Flags().GetString("direction"); err != nil {
+	if s, err := cmd.Flags().GetString("direction"); err == nil {
+		a.Direction = aruba.RuleDirection(s)
+	} else {
 		errs = append(errs, err)
 	}
-	if a.Protocol, err = cmd.Flags().GetString("protocol"); err != nil {
+	if s, err := cmd.Flags().GetString("protocol"); err == nil {
+		a.Protocol = aruba.RuleProtocol(s)
+	} else {
+		errs = append(errs, err)
+	}
+	if s, err := cmd.Flags().GetString("ip-version"); err == nil {
+		a.IPVersion = aruba.IPVersion(s)
+	} else {
 		errs = append(errs, err)
 	}
 	if a.Port, err = cmd.Flags().GetString("port"); err != nil {
 		errs = append(errs, err)
 	}
-	if a.TargetKind, err = cmd.Flags().GetString("target-kind"); err != nil {
+	if a.ICMPType, err = cmd.Flags().GetInt("icmp-type"); err != nil {
 		errs = append(errs, err)
 	}
-	if a.TargetValue, err = cmd.Flags().GetString("target-value"); err != nil {
+	if a.ICMPCode, err = cmd.Flags().GetInt("icmp-code"); err != nil {
 		errs = append(errs, err)
 	}
-	if a.Verbose, err = cmd.Flags().GetBool("verbose"); err != nil {
+	if a.RemoteCIDR, err = cmd.Flags().GetString("remote-cidr"); err != nil {
+		errs = append(errs, err)
+	}
+	if a.RemoteSecurityGroupID, err = cmd.Flags().GetString("remote-security-group-id"); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -365,54 +315,14 @@ func (a *NetworkSecurityRuleCreateArgs) ParseFromCobraCommand(cmd *cobra.Command
 
 // ParseFromCobraCommand reads Cobra flags and positional args into the get args struct.
 func (a *NetworkSecurityRuleGetArgs) ParseFromCobraCommand(cmd *cobra.Command, cobraArgs []string) error {
-	var errs []error
 	var err error
-
 	if a.ProjectID, err = GetProjectID(cmd); err != nil {
-		errs = append(errs, err)
-	}
-	if len(cobraArgs) > 0 {
-		a.VPCID = cobraArgs[0]
+		return err
 	}
 	if len(cobraArgs) > 1 {
-		a.SGID = cobraArgs[1]
+		a.SGID, a.RuleID = cobraArgs[0], cobraArgs[1]
 	}
-	if len(cobraArgs) > 2 {
-		a.RuleID = cobraArgs[2]
-	}
-
-	return errors.Join(errs...)
-}
-
-// ParseFromCobraCommand reads Cobra flags and positional args into the update args struct.
-func (a *NetworkSecurityRuleUpdateArgs) ParseFromCobraCommand(cmd *cobra.Command, cobraArgs []string) error {
-	var errs []error
-	var err error
-
-	if a.ProjectID, err = GetProjectID(cmd); err != nil {
-		errs = append(errs, err)
-	}
-	if len(cobraArgs) > 0 {
-		a.VPCID = cobraArgs[0]
-	}
-	if len(cobraArgs) > 1 {
-		a.SGID = cobraArgs[1]
-	}
-	if len(cobraArgs) > 2 {
-		a.RuleID = cobraArgs[2]
-	}
-	if a.Name, err = cmd.Flags().GetString("name"); err != nil {
-		errs = append(errs, err)
-	}
-	if a.Tags, err = cmd.Flags().GetStringSlice("tags"); err != nil {
-		errs = append(errs, err)
-	}
-	a.TagsChanged = cmd.Flags().Changed("tags")
-	if debugEnabled, err := rootCmd.PersistentFlags().GetBool("debug"); err == nil {
-		a.Debug = debugEnabled
-	}
-
-	return errors.Join(errs...)
+	return nil
 }
 
 // ParseFromCobraCommand reads Cobra flags and positional args into the delete args struct.
@@ -423,14 +333,8 @@ func (a *NetworkSecurityRuleDeleteArgs) ParseFromCobraCommand(cmd *cobra.Command
 	if a.ProjectID, err = GetProjectID(cmd); err != nil {
 		errs = append(errs, err)
 	}
-	if len(cobraArgs) > 0 {
-		a.VPCID = cobraArgs[0]
-	}
 	if len(cobraArgs) > 1 {
-		a.SGID = cobraArgs[1]
-	}
-	if len(cobraArgs) > 2 {
-		a.RuleID = cobraArgs[2]
+		a.SGID, a.RuleID = cobraArgs[0], cobraArgs[1]
 	}
 	if a.DryRun, err = cmd.Flags().GetBool("dry-run"); err != nil {
 		errs = append(errs, err)
@@ -444,155 +348,190 @@ func (a *NetworkSecurityRuleDeleteArgs) ParseFromCobraCommand(cmd *cobra.Command
 
 // ParseFromCobraCommand reads Cobra flags and positional args into the list args struct.
 func (a *NetworkSecurityRuleListArgs) ParseFromCobraCommand(cmd *cobra.Command, cobraArgs []string) error {
-	var errs []error
 	var err error
-
 	if a.ProjectID, err = GetProjectID(cmd); err != nil {
-		errs = append(errs, err)
+		return err
 	}
 	if len(cobraArgs) > 0 {
-		a.VPCID = cobraArgs[0]
-	}
-	if len(cobraArgs) > 1 {
-		a.SGID = cobraArgs[1]
+		a.SGID = cobraArgs[0]
 	}
 	a.CallOpts = listOpts(cmd)
-
-	return errors.Join(errs...)
+	return nil
 }
 
 // =============================================================================
 // Validate methods
 // =============================================================================
 
-// Validate checks that create args are valid.
+// parseSecurityRulePort parses "443" or "8000-8080" into a port range.
+// ok is false when port is empty or "*" (all ports).
+func parseSecurityRulePort(port string) (from, to int, ok bool, err error) {
+	if port == "" || port == "*" {
+		return 0, 0, false, nil
+	}
+	lo, hi, isRange := strings.Cut(port, "-")
+	if !isRange {
+		hi = lo
+	}
+	if from, err = strconv.Atoi(strings.TrimSpace(lo)); err != nil {
+		return 0, 0, false, fmt.Errorf("--port %q: expected a port or a from-to range", port)
+	}
+	if to, err = strconv.Atoi(strings.TrimSpace(hi)); err != nil {
+		return 0, 0, false, fmt.Errorf("--port %q: expected a port or a from-to range", port)
+	}
+	if from < 1 || to > 65535 || from > to {
+		return 0, 0, false, fmt.Errorf("--port %q: ports must be within 1-65535 and from <= to", port)
+	}
+	return from, to, true, nil
+}
+
+// Validate checks the create args for correctness.
 func (a *NetworkSecurityRuleCreateArgs) Validate() error {
 	var errs []error
-	if len(a.Name) < 3 {
-		errs = append(errs, errors.New("--name must be at least 3 characters"))
+
+	if a.SGID == "" {
+		errs = append(errs, errors.New("securitygroup-id argument is required"))
 	}
-	if len(a.Name) > 64 {
-		errs = append(errs, errors.New("--name must be at most 64 characters"))
+	if err := validateNetworkV2Name(a.Name); err != nil {
+		errs = append(errs, err)
 	}
-	if !slices.Contains(validRegions, a.Region) {
-		errs = append(errs, fmt.Errorf("--region %q: must be one of %v", a.Region, validRegions))
+	if err := validateNetworkV2Region(a.Region); err != nil {
+		errs = append(errs, err)
 	}
-	if a.Direction == "" {
-		errs = append(errs, errors.New("--direction is required"))
+	if !slices.Contains(validRuleDirections, a.Direction) {
+		errs = append(errs, fmt.Errorf("--direction %q: must be one of %v", a.Direction, validRuleDirections))
 	}
-	if a.Protocol == "" {
-		errs = append(errs, errors.New("--protocol is required"))
+	if !slices.Contains(validRuleProtocols, a.Protocol) {
+		errs = append(errs, fmt.Errorf("--protocol %q: must be one of %v", a.Protocol, validRuleProtocols))
 	}
-	if a.TargetKind == "" {
-		errs = append(errs, errors.New("--target-kind is required"))
+	if !slices.Contains(validRuleIPVersions, a.IPVersion) {
+		errs = append(errs, fmt.Errorf("--ip-version %q: must be one of %v", a.IPVersion, validRuleIPVersions))
 	}
-	if a.TargetValue == "" {
-		errs = append(errs, errors.New("--target-value is required"))
+	if _, _, hasPorts, err := parseSecurityRulePort(a.Port); err != nil {
+		errs = append(errs, err)
+	} else if hasPorts && a.Protocol != aruba.RuleProtocolTCP && a.Protocol != aruba.RuleProtocolUDP {
+		errs = append(errs, errors.New("--port is only valid with --protocol TCP or UDP"))
 	}
+	if (a.ICMPType >= 0 || a.ICMPCode >= 0) && a.Protocol != aruba.RuleProtocolICMP {
+		errs = append(errs, errors.New("--icmp-type and --icmp-code are only valid with --protocol ICMP"))
+	}
+	if a.ICMPType > 255 || a.ICMPCode > 255 {
+		errs = append(errs, errors.New("--icmp-type and --icmp-code must be between 0 and 255"))
+	}
+	if a.RemoteCIDR != "" && a.RemoteSecurityGroupID != "" {
+		errs = append(errs, errors.New("--remote-cidr and --remote-security-group-id are mutually exclusive"))
+	}
+
 	return errors.Join(errs...)
 }
 
-// Validate checks that get args are valid.
+// Validate checks the get args for correctness.
 func (a *NetworkSecurityRuleGetArgs) Validate() error {
-	return nil
-}
-
-// Validate checks that update args are valid.
-func (a *NetworkSecurityRuleUpdateArgs) Validate() error {
 	var errs []error
-	if a.Name == "" && !a.TagsChanged {
-		errs = append(errs, errors.New("at least one field (--name or --tags) must be provided for update"))
+	if a.SGID == "" {
+		errs = append(errs, errors.New("securitygroup-id argument is required"))
+	}
+	if a.RuleID == "" {
+		errs = append(errs, errors.New("securityrule-id argument is required"))
 	}
 	return errors.Join(errs...)
 }
 
-// Validate checks that delete args are valid.
+// Validate checks the delete args for correctness.
 func (a *NetworkSecurityRuleDeleteArgs) Validate() error {
-	return nil
+	var errs []error
+	if a.SGID == "" {
+		errs = append(errs, errors.New("securitygroup-id argument is required"))
+	}
+	if a.RuleID == "" {
+		errs = append(errs, errors.New("securityrule-id argument is required"))
+	}
+	return errors.Join(errs...)
 }
 
-// Validate checks that list args are valid.
+// Validate checks the list args for correctness.
 func (a *NetworkSecurityRuleListArgs) Validate() error {
-	return nil
+	var errs []error
+	if a.ProjectID == "" {
+		errs = append(errs, errors.New("project ID is required"))
+	}
+	if a.SGID == "" {
+		errs = append(errs, errors.New("securitygroup-id argument is required"))
+	}
+	return errors.Join(errs...)
 }
 
 // =============================================================================
 // Operation functions
 // =============================================================================
 
-// NetworkSecurityRuleCreate creates a new security rule.
+// securityRulePorts renders the port range of r ("" when the rule has none).
+func securityRulePorts(r *aruba.SecurityRuleV2) string {
+	from, to, ok := r.Ports()
+	switch {
+	case !ok:
+		return ""
+	case from == to:
+		return strconv.Itoa(from)
+	default:
+		return fmt.Sprintf("%d-%d", from, to)
+	}
+}
+
+// securityRuleRemote renders the remote side of r.
+func securityRuleRemote(r *aruba.SecurityRuleV2) string {
+	if cidr := r.RemoteCIDR(); cidr != "" {
+		return cidr
+	}
+	return r.RemoteSecurityGroupURI()
+}
+
+// NetworkSecurityRuleCreate creates a security rule using the provided args and client.
 func NetworkSecurityRuleCreate(ctx context.Context, client aruba.Client, args NetworkSecurityRuleCreateArgs) error {
-	if args.Verbose {
-		fmt.Println("Creating security rule with the following parameters:")
-		fmt.Printf("  Name:         %s\n", args.Name)
-		fmt.Printf("  Region:       %s\n", string(args.Region))
-		fmt.Printf("  Direction:    %s\n", args.Direction)
-		fmt.Printf("  Protocol:     %s\n", args.Protocol)
-		fmt.Printf("  Port:         %s\n", args.Port)
-		fmt.Printf("  Target Kind:  %s\n", args.TargetKind)
-		fmt.Printf("  Target Value: %s\n", args.TargetValue)
-		if len(args.Tags) > 0 {
-			fmt.Printf("  Tags:         %v\n", args.Tags)
-		}
-		fmt.Println()
-	}
-
-	rule := aruba.NewSecurityRule().
-		InSecurityGroup(aruba.SecurityGroupRef(args.ProjectID, args.VPCID, args.SGID)).
+	rule := aruba.NewSecurityRuleV2().
+		InSecurityGroup(securityGroupRef(args.ProjectID, args.SGID)).
 		Named(args.Name).
-		InRegion(args.Region).
-		WithDirection(aruba.RuleDirection(args.Direction)).
-		WithProtocol(aruba.RuleProtocol(args.Protocol)).
-		RetaggedAs(args.Tags...)
-
-	if args.Port != "" {
-		rule = rule.WithPort(args.Port)
+		Tagged(args.Tags...).
+		WithDirection(args.Direction).
+		WithIPVersion(args.IPVersion).
+		WithProtocol(args.Protocol)
+	if args.Region != "" {
+		rule.InRegion(args.Region)
+	}
+	if from, to, ok, err := parseSecurityRulePort(args.Port); err != nil {
+		return err
+	} else if ok {
+		rule.WithPorts(from, to)
+	}
+	if args.ICMPType >= 0 || args.ICMPCode >= 0 {
+		rule.WithICMP(args.ICMPType, args.ICMPCode)
+	}
+	switch {
+	case args.RemoteCIDR != "":
+		rule.TargetingCIDR(args.RemoteCIDR)
+	case args.RemoteSecurityGroupID != "":
+		rule.TargetingSecurityGroup(securityGroupRef(args.ProjectID, args.RemoteSecurityGroupID))
 	}
 
-	if aruba.EndpointTypeDto(args.TargetKind) == aruba.EndpointTypeSecurityGroup {
-		rule = rule.TargetingSecurityGroup(aruba.URI(args.TargetValue))
-	} else {
-		rule = rule.TargetingCIDR(args.TargetValue)
-	}
-
-	resp, err := client.FromNetwork().SecurityGroupRules().Create(ctx, rule)
+	created, err := client.FromNetworkV2().SecurityRules().Create(ctx, rule)
 	if err != nil {
 		return fmt.Errorf("creating security rule: %w", apiErrFromV2(err))
 	}
-
-	if resp != nil && resp.Raw() != nil {
-		raw := resp.Raw()
-		headers := []TableColumn{
-			{Header: "NAME", Width: 30},
-			{Header: "ID", Width: 26},
-			{Header: "DIRECTION", Width: 12},
-			{Header: "PROTOCOL", Width: 12},
-			{Header: "PORT", Width: 12},
-			{Header: "STATUS", Width: 15},
-		}
-		id := ""
-		if raw.Metadata.ID != nil {
-			id = *raw.Metadata.ID
-		}
-		status := ""
-		if raw.Status.State != nil {
-			status = string(*raw.Status.State)
-		}
-		row := []string{args.Name, id, args.Direction, args.Protocol, args.Port, status}
-		PrintOutput(resp, headers, [][]string{row})
-	} else {
+	if created == nil || created.Raw() == nil {
 		fmt.Println(msgCreatedAsync("Security rule", args.Name))
+		return nil
 	}
+	fmt.Printf("\n%s\n", msgCreated("Security rule", args.Name))
+	printNetworkV2Summary(created)
 	return nil
 }
 
-// NetworkSecurityRuleGet retrieves a security rule by ID.
+// NetworkSecurityRuleGet retrieves and displays a security rule's details.
 func NetworkSecurityRuleGet(ctx context.Context, client aruba.Client, args NetworkSecurityRuleGetArgs) error {
-	rule, err := client.FromNetwork().SecurityGroupRules().Get(ctx, aruba.SecurityRuleRef(args.ProjectID, args.VPCID, args.SGID, args.RuleID))
+	rule, err := client.FromNetworkV2().SecurityRules().Get(ctx, securityRuleRef(args.ProjectID, args.SGID, args.RuleID))
 	if err != nil {
-		return fmt.Errorf("getting security rule: %w", apiErrFromV2(err))
+		return fmt.Errorf("getting security rule details: %w", apiErrFromV2(err))
 	}
-
 	if rule == nil || rule.Raw() == nil {
 		fmt.Println("Security rule not found or no data returned.")
 		return nil
@@ -602,188 +541,45 @@ func NetworkSecurityRuleGet(ctx context.Context, client aruba.Client, args Netwo
 		PrintOutput(rule, nil, nil)
 		return nil
 	}
-	raw := rule.Raw()
 	view := securityRuleGetView{
-		Direction: string(raw.Properties.Direction),
-		Protocol:  string(raw.Properties.Protocol),
-		Port:      string(raw.Properties.Port),
-		Tags:      "[]",
+		networkV2View: newNetworkV2View(rule),
+		Direction:     string(rule.Direction()),
+		IPVersion:     string(rule.IPVersion()),
+		Protocol:      string(rule.Protocol()),
+		Ports:         securityRulePorts(rule),
+		Remote:        securityRuleRemote(rule),
 	}
-	if raw.Metadata.ID != nil {
-		view.ID = *raw.Metadata.ID
-	}
-	if raw.Metadata.URI != nil {
-		view.URI = *raw.Metadata.URI
-	}
-	if raw.Metadata.Name != nil {
-		view.Name = *raw.Metadata.Name
-	}
-	if raw.Metadata.LocationResponse != nil {
-		view.Region = string(raw.Metadata.LocationResponse.Value)
-	}
-	if raw.Properties.Target != nil {
-		view.TargetKind = string(raw.Properties.Target.Kind)
-		view.TargetValue = raw.Properties.Target.Value
-	}
-	if raw.Metadata.CreationDate != nil {
-		view.CreatedAt = raw.Metadata.CreationDate.Format(DateLayout)
-	}
-	if raw.Metadata.CreatedBy != nil {
-		view.CreatedBy = *raw.Metadata.CreatedBy
-	}
-	if len(raw.Metadata.Tags) > 0 {
-		view.Tags = fmt.Sprintf("%v", raw.Metadata.Tags)
-	}
-	if raw.Status.State != nil {
-		view.Status = string(*raw.Status.State)
+	if icmpType, icmpCode, ok := rule.ICMP(); ok {
+		view.ICMP = fmt.Sprintf("type %d, code %d", icmpType, icmpCode)
 	}
 	return renderGet(securityRuleGetTmpl, view)
 }
 
-// NetworkSecurityRuleUpdate updates an existing security rule.
-func NetworkSecurityRuleUpdate(ctx context.Context, client aruba.Client, args NetworkSecurityRuleUpdateArgs) error {
-	rule, err := client.FromNetwork().SecurityGroupRules().Get(ctx, aruba.SecurityRuleRef(args.ProjectID, args.VPCID, args.SGID, args.RuleID))
-	if err != nil {
-		return fmt.Errorf("fetching current security rule: %w", apiErrFromV2(err))
-	}
-
-	if rule == nil || rule.Raw() == nil {
-		return fmt.Errorf("security rule not found or no data returned")
-	}
-
-	if rule.Raw().Status.State != nil && *rule.Raw().Status.State == StateInCreation {
-		return fmt.Errorf("cannot update security rule while it is in 'InCreation' state. Please wait until the security rule is fully created")
-	}
-
-	if args.Name != "" {
-		rule.Named(args.Name)
-	}
-	if args.TagsChanged {
-		rule.RetaggedAs(args.Tags...)
-	}
-
-	if args.Debug {
-		fmt.Fprintf(os.Stderr, "\n=== DEBUG: Security Rule Update ===\n")
-		fmt.Fprintf(os.Stderr, "VPC ID: %s\n", args.VPCID)
-		fmt.Fprintf(os.Stderr, "Security Group ID: %s\n", args.SGID)
-		fmt.Fprintf(os.Stderr, "Security Rule ID: %s\n", args.RuleID)
-		if reqJSON, err := json.Marshal(rule.RawRequest()); err == nil {
-			fmt.Fprintf(os.Stderr, "Request: %s\n", reqJSON)
-		}
-		fmt.Fprintf(os.Stderr, "===================================\n\n")
-	}
-
-	updated, err := client.FromNetwork().SecurityGroupRules().Update(ctx, rule)
-	if err != nil {
-		return fmt.Errorf("updating security rule: %w", apiErrFromV2(err))
-	}
-
-	if updated != nil && updated.Raw() != nil {
-		raw := updated.Raw()
-		headers := []TableColumn{
-			{Header: "NAME", Width: 30},
-			{Header: "ID", Width: 26},
-			{Header: "DIRECTION", Width: 12},
-			{Header: "PROTOCOL", Width: 12},
-			{Header: "PORT", Width: 12},
-			{Header: "STATUS", Width: 15},
-		}
-		nameVal := ""
-		if raw.Metadata.Name != nil {
-			nameVal = *raw.Metadata.Name
-		}
-		id := ""
-		if raw.Metadata.ID != nil {
-			id = *raw.Metadata.ID
-		}
-		status := ""
-		if raw.Status.State != nil {
-			status = string(*raw.Status.State)
-		}
-		row := []string{nameVal, id, string(raw.Properties.Direction), string(raw.Properties.Protocol), string(raw.Properties.Port), status}
-		PrintOutput(updated, headers, [][]string{row})
-	} else {
-		fmt.Println(msgUpdatedAsync("Security rule", args.RuleID))
-	}
-	return nil
-}
-
 // NetworkSecurityRuleDelete deletes a security rule.
 func NetworkSecurityRuleDelete(ctx context.Context, client aruba.Client, args NetworkSecurityRuleDeleteArgs) error {
-	err := client.FromNetwork().SecurityGroupRules().Delete(ctx, aruba.SecurityRuleRef(args.ProjectID, args.VPCID, args.SGID, args.RuleID))
-	if err != nil {
+	if err := client.FromNetworkV2().SecurityRules().Delete(ctx, securityRuleRef(args.ProjectID, args.SGID, args.RuleID)); err != nil {
 		return fmt.Errorf("deleting security rule: %w", apiErrFromV2(err))
 	}
-
-	headers := []TableColumn{
-		{Header: "ID", Width: 26},
-		{Header: "STATUS", Width: 15},
-	}
-	status := "deleted"
-	result := struct {
-		ID     string `json:"id"`
-		Status string `json:"status"`
-	}{args.RuleID, status}
-	PrintOutput(result, headers, [][]string{{args.RuleID, status}})
+	fmt.Println(msgDeleted("Security rule", args.RuleID))
 	return nil
 }
 
-// NetworkSecurityRuleList lists security rules for a security group.
+// NetworkSecurityRuleList lists the rules of a security group.
 func NetworkSecurityRuleList(ctx context.Context, client aruba.Client, args NetworkSecurityRuleListArgs) error {
-	list, err := client.FromNetwork().SecurityGroupRules().List(ctx, aruba.SecurityGroupRef(args.ProjectID, args.VPCID, args.SGID), args.CallOpts...)
+	list, err := client.FromNetworkV2().SecurityRules().List(ctx, securityGroupRef(args.ProjectID, args.SGID), args.CallOpts...)
 	if err != nil {
 		return fmt.Errorf("listing security rules: %w", apiErrFromV2(err))
 	}
-
 	if list == nil || len(list.Items()) == 0 {
-		fmt.Println("No security rules found.")
+		fmt.Println("No security rules found")
 		return nil
 	}
-	renderList(list, []ListColumn[*aruba.SecurityRule]{
-		{TableColumn: TableColumn{Header: "NAME", Width: 30}, Value: func(r *aruba.SecurityRule) string {
-			if raw := r.Raw(); raw != nil && raw.Metadata.Name != nil {
-				return *raw.Metadata.Name
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "ID", Width: 26}, Value: func(r *aruba.SecurityRule) string {
-			if raw := r.Raw(); raw != nil && raw.Metadata.ID != nil {
-				return *raw.Metadata.ID
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "DIRECTION", Width: 12}, Value: func(r *aruba.SecurityRule) string {
-			if raw := r.Raw(); raw != nil {
-				return string(raw.Properties.Direction)
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "PROTOCOL", Width: 12}, Value: func(r *aruba.SecurityRule) string {
-			if raw := r.Raw(); raw != nil {
-				return string(raw.Properties.Protocol)
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "PORT", Width: 12}, Value: func(r *aruba.SecurityRule) string {
-			if raw := r.Raw(); raw != nil {
-				return string(raw.Properties.Port)
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "TARGET", Width: 30}, Value: func(r *aruba.SecurityRule) string {
-			raw := r.Raw()
-			if raw == nil || raw.Properties.Target == nil {
-				return ""
-			}
-			return fmt.Sprintf("%s:%s", raw.Properties.Target.Kind, raw.Properties.Target.Value)
-		}},
-		{TableColumn: TableColumn{Header: "STATUS", Width: 15}, Value: func(r *aruba.SecurityRule) string {
-			if raw := r.Raw(); raw != nil && raw.Status.State != nil {
-				return string(*raw.Status.State)
-			}
-			return ""
-		}},
-	}, list.Items(), func(r *aruba.SecurityRule) bool { return r.Raw() != nil })
+	renderList(list, networkV2Columns(
+		ListColumn[*aruba.SecurityRuleV2]{TableColumn: TableColumn{Header: "DIRECTION", Width: 10}, Value: func(r *aruba.SecurityRuleV2) string { return string(r.Direction()) }},
+		ListColumn[*aruba.SecurityRuleV2]{TableColumn: TableColumn{Header: "PROTOCOL", Width: 9}, Value: func(r *aruba.SecurityRuleV2) string { return string(r.Protocol()) }},
+		ListColumn[*aruba.SecurityRuleV2]{TableColumn: TableColumn{Header: "PORTS", Width: 12}, Value: securityRulePorts},
+		ListColumn[*aruba.SecurityRuleV2]{TableColumn: TableColumn{Header: "REMOTE", Width: 20}, Value: securityRuleRemote},
+	), list.Items(), func(r *aruba.SecurityRuleV2) bool { return r.Raw() != nil })
 	return nil
 }
 
@@ -791,7 +587,7 @@ func NetworkSecurityRuleList(ctx context.Context, client aruba.Client, args Netw
 // Run wiring functions
 // =============================================================================
 
-// NetworkSecurityRuleCreateRun is the RunE wiring for security rule create.
+// NetworkSecurityRuleCreateRun is the Cobra RunE handler for security rule create.
 func NetworkSecurityRuleCreateRun(cmd *cobra.Command, cobraArgs []string) error {
 	args, err := NewNetworkSecurityRuleCreateArgsFromCobraCommand(cmd, cobraArgs)
 	if err != nil {
@@ -812,7 +608,7 @@ func NetworkSecurityRuleCreateRun(cmd *cobra.Command, cobraArgs []string) error 
 	return nil
 }
 
-// NetworkSecurityRuleGetRun is the RunE wiring for security rule get.
+// NetworkSecurityRuleGetRun is the Cobra RunE handler for security rule get.
 func NetworkSecurityRuleGetRun(cmd *cobra.Command, cobraArgs []string) error {
 	args, err := NewNetworkSecurityRuleGetArgsFromCobraCommand(cmd, cobraArgs)
 	if err != nil {
@@ -833,28 +629,8 @@ func NetworkSecurityRuleGetRun(cmd *cobra.Command, cobraArgs []string) error {
 	return nil
 }
 
-// NetworkSecurityRuleUpdateRun is the RunE wiring for security rule update.
-func NetworkSecurityRuleUpdateRun(cmd *cobra.Command, cobraArgs []string) error {
-	args, err := NewNetworkSecurityRuleUpdateArgsFromCobraCommand(cmd, cobraArgs)
-	if err != nil {
-		return fmt.Errorf("checking args: %w", err)
-	}
-
-	client, err := GetArubaClient()
-	if err != nil {
-		return fmt.Errorf("initializing client: %w", err)
-	}
-
-	ctx, cancel := newCtx()
-	defer cancel()
-
-	if err := NetworkSecurityRuleUpdate(ctx, client, *args); err != nil {
-		return fmt.Errorf("running command: %w", err)
-	}
-	return nil
-}
-
-// NetworkSecurityRuleDeleteRun is the RunE wiring for security rule delete.
+// NetworkSecurityRuleDeleteRun is the Cobra RunE handler for security rule delete.
+// confirmDelete and --dry-run live here; the operation function is I/O-pure.
 func NetworkSecurityRuleDeleteRun(cmd *cobra.Command, cobraArgs []string) error {
 	args, err := NewNetworkSecurityRuleDeleteArgsFromCobraCommand(cmd, cobraArgs)
 	if err != nil {
@@ -880,8 +656,7 @@ func NetworkSecurityRuleDeleteRun(cmd *cobra.Command, cobraArgs []string) error 
 	defer cancel()
 
 	if args.DryRun {
-		_, err = client.FromNetwork().SecurityGroupRules().Get(ctx, aruba.SecurityRuleRef(args.ProjectID, args.VPCID, args.SGID, args.RuleID))
-		if err != nil {
+		if _, err := client.FromNetworkV2().SecurityRules().Get(ctx, securityRuleRef(args.ProjectID, args.SGID, args.RuleID)); err != nil {
 			return fmt.Errorf("dry-run: security rule not found or inaccessible: %w", apiErrFromV2(err))
 		}
 		fmt.Println(msgDryRun("security rule", args.RuleID))
@@ -894,7 +669,7 @@ func NetworkSecurityRuleDeleteRun(cmd *cobra.Command, cobraArgs []string) error 
 	return nil
 }
 
-// NetworkSecurityRuleListRun is the RunE wiring for security rule list.
+// NetworkSecurityRuleListRun is the Cobra RunE handler for security rule list.
 func NetworkSecurityRuleListRun(cmd *cobra.Command, cobraArgs []string) error {
 	args, err := NewNetworkSecurityRuleListArgsFromCobraCommand(cmd, cobraArgs)
 	if err != nil {

@@ -1,157 +1,64 @@
 # Security Group
 
-Security Groups act as virtual firewalls for your resources within a VPC. They control inbound and outbound traffic at the instance level, allowing you to define rules based on protocols, ports, and source/destination IP ranges.
+Security groups hold [security rules](securityrule.md) and are applied to
+[network interfaces](networkinterface.md). Network V2 security groups belong
+to the project, not to a VPC: a security group can be used by interfaces of
+any VPC of the project.
 
 ## Commands
 
 ### List Security Groups
-List all security groups in a VPC.
 
 ```bash
-acloud network securitygroup list <vpc-id>
-```
-
-**Arguments:**
-- `vpc-id` - The ID of the VPC
-
-**Example:**
-```bash
-acloud network securitygroup list 689307f4745108d3c6343b5a
-```
-
-**Output:**
-```
-NAME         ID                        DESCRIPTION         STATUS
-web-sg       1234567890abcdef          Allow web traffic   Active
+acloud network securitygroup list [--project-id] [--limit] [--offset]
 ```
 
 ### Get Security Group Details
-Get details about a specific security group.
 
 ```bash
-acloud network securitygroup get <vpc-id> <security-group-id>
+acloud network securitygroup get <securitygroup-id>
 ```
 
-**Arguments:**
-- `vpc-id` - The ID of the VPC
-- `security-group-id` - The ID of the security group
-
-**Example:**
-```bash
-acloud network securitygroup get 689307f4745108d3c6343b5a 1234567890abcdef
-```
-
-**Output:**
-```
-Security Group Details:
-======================
-ID:            1234567890abcdef
-Name:          web-sg
-Description:   Allow web traffic
-Status:        Active
-Rules:         3
-```
+Shows whether the group is stateful.
 
 ### Create Security Group
-Create a new security group in a VPC.
 
 ```bash
-acloud network securitygroup create <vpc-id> --name <name> --description <desc>
+acloud network securitygroup create --name <name> [flags]
 ```
 
-**Required Flags:**
-- `--name string` - Name for the security group
-- `--description string` - Description of the security group
+**Flags:**
+- `--name string` - Name for the security group (required)
+- `--region string` - Region code
+- `--tags strings` - Tags (comma-separated)
+- `--wait` - Wait until the security group is Active
 
-**Example:**
 ```bash
-acloud network securitygroup create 689307f4745108d3c6343b5a --name web-sg --description "Allow web traffic"
-```
-
-**Output:**
-```
-Security Group created successfully!
-ID:          1234567890abcdef
-Name:        web-sg
-Description: Allow web traffic
+acloud network securitygroup create --name web-sg --wait
 ```
 
 ### Update Security Group
-Update an existing security group's name or description.
 
 ```bash
-acloud network securitygroup update <vpc-id> <security-group-id> [flags]
+acloud network securitygroup update <securitygroup-id> [--name] [--tags] [--wait]
 ```
 
-**Arguments:**
-- `vpc-id` - The ID of the VPC
-- `security-group-id` - The ID of the security group
+The security group is the only Network V2 resource whose name can be
+changed after creation.
 
-**Flags:**
-- `--name string` - New name for the security group
-- `--description string` - New description
-
-**Example:**
 ```bash
-acloud network securitygroup update 689307f4745108d3c6343b5a 1234567890abcdef --name "new-sg-name"
-```
-
-**Output:**
-```
-Security Group updated successfully!
-ID:          1234567890abcdef
-Name:        new-sg-name
+acloud network securitygroup update <securitygroup-id> --name web-sg-v2
 ```
 
 ### Delete Security Group
-Delete a security group from a VPC.
 
 ```bash
-acloud network securitygroup delete <vpc-id> <security-group-id>
+acloud network securitygroup delete <securitygroup-id> [--yes] [--dry-run]
 ```
 
-**Arguments:**
-- `vpc-id` - The ID of the VPC
-- `security-group-id` - The ID of the security group
-
-**Example:**
-```bash
-acloud network securitygroup delete 689307f4745108d3c6343b5a 1234567890abcdef
-```
-
-**Output:**
-```
-Security Group 1234567890abcdef deleted successfully!
-```
-
-## Shell Auto-completion
-
-Security group commands support hierarchical auto-completion: the first TAB
-completes VPC IDs, the second completes security group IDs scoped to the
-selected VPC.
-
-```bash
-# First argument — shows available VPC IDs
-acloud network securitygroup create <TAB>
-acloud network securitygroup list <TAB>
-acloud network securitygroup get <TAB>
-
-# Second argument — shows security group IDs for the given VPC
-acloud network securitygroup get <vpc-id> <TAB>
-acloud network securitygroup update <vpc-id> <TAB>
-acloud network securitygroup delete <vpc-id> <TAB>
-```
-
-The `create` command only completes the first argument (VPC ID), since no existing security group ID is needed.
-
-## Best Practices
-- Use descriptive names and descriptions for security groups.
-- Regularly review and update security group rules.
-
-## Troubleshooting
-- Ensure the VPC is **Active** before creating security groups.
-- Check for conflicting or overly permissive rules.
+A security group used by network interfaces cannot be deleted (409).
 
 ## Related Commands
-- [Subnet](subnet.md)
-- [VPC](vpc.md)
+
+- [Security Rule](securityrule.md)
+- [Network Interface](networkinterface.md)

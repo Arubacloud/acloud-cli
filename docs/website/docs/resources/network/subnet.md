@@ -1,204 +1,115 @@
 # Subnet
 
-Subnets allow you to segment your VPC network into smaller, isolated sections. Each subnet can have its own CIDR block and can be used to organize resources, control routing, and apply security policies within a VPC.
+Subnets divide the address space of a [VPC](vpc.md). A Network V2 subnet has
+a CIDR, a gateway and DHCP settings, and can be connected to the
+[router](router.md) of its VPC.
 
-## Subnet Types
-
-Subnets can be created in two types:
-
-- **Basic Subnet**: Automatically assigned CIDR block by the system. No DHCP configuration required.
-- **Advanced Subnet**: Custom CIDR block specified by the user. Requires DHCP configuration with `--dhcp-enabled` flag. Optionally supports custom routes and DNS servers.
+The VPC is the first positional argument of every subnet command.
 
 ## Commands
 
 ### List Subnets
-List all subnets in a VPC.
 
 ```bash
-acloud network subnet list <vpc-id>
+acloud network subnet list <vpc-id> [flags]
 ```
 
-**Arguments:**
-- `vpc-id` - The ID of the VPC
-
-**Example:**
-```bash
-acloud network subnet list 689307f4745108d3c6343b5a
-```
-
-**Output:**
-```
-NAME         ID                        CIDR           STATUS
-subnet-1     1234567890abcdef          10.0.1.0/24    Active
-subnet-2     0987654321fedcba          10.0.2.0/24    Active
-```
+**Flags:** `--project-id`, `--limit`, `--offset`
 
 ### Get Subnet Details
-Get details about a specific subnet.
 
 ```bash
-acloud network subnet get <vpc-id> <subnet-id>
-```
-
-**Arguments:**
-- `vpc-id` - The ID of the VPC
-- `subnet-id` - The ID of the subnet
-
-**Example:**
-```bash
-acloud network subnet get 689307f4745108d3c6343b5a 1234567890abcdef
+acloud network subnet get <vpc-id> <subnet-id> [flags]
 ```
 
 **Output:**
 ```
 Subnet Details:
 ===============
-ID:            1234567890abcdef
-Name:          subnet-1
-Type:          Advanced
-CIDR:          10.0.1.0/24
-DHCP Enabled:  true
-DHCP Routes:
-  - 0.0.0.0/0 -> 10.0.0.1
-DHCP DNS:      [8.8.8.8 8.8.4.4]
-Status:        Active
+ID:              694ba1737712ac0032dbe50a
+URI:             /projects/.../vpcs/6949.../subnets/694ba1737712ac0032dbe50a
+Name:            web
+Region:          ITBG-Bergamo
+CIDR:            10.0.1.0/24
+Gateway Mode:    Auto
+Gateway IP:      10.0.1.1
+Router:          /projects/.../vpcs/6949.../routers/694a...
+Router IP:       10.0.1.1
+DHCP Ranges:     [10.0.1.10-10.0.1.200]
+DHCP DNS:        [1.1.1.1]
+DHCP Routes:     []
+Creation Date:   ...
+Created By:      ...
+Tags:            []
+Status:          Active
 ```
 
 ### Create Subnet
-Create a new subnet in a VPC.
 
 ```bash
-acloud network subnet create <vpc-id> --name <name> --region <region> [flags]
+acloud network subnet create <vpc-id> [flags]
 ```
 
 **Required Flags:**
-- `--name string` - Name for the subnet
-- `--region string` - Region for the subnet
+- `--name string` - Name for the subnet (immutable)
+- `--cidr string` - Subnet CIDR inside the VPC address space, e.g. `10.0.1.0/24` (immutable)
 
 **Optional Flags:**
-- `--cidr string` - CIDR block for the subnet (if provided, creates Advanced subnet type)
-- `--tags stringSlice` - Subnet tags (comma-separated or multiple flags)
-- `--dhcp-enabled` - Enable DHCP for Advanced subnet type (required when `--cidr` is provided)
-- `--dhcp-routes stringSlice` - DHCP routes for Advanced subnet type (format: `destination:gateway`, e.g., `0.0.0.0/0:10.0.0.1`)
-- `--dhcp-dns stringSlice` - DHCP DNS servers for Advanced subnet type (e.g., `8.8.8.8`, `8.8.4.4`)
+- `--region string` - Region code
+- `--gateway-mode string` - `Auto` (default), `Explicit` or `None` (immutable)
+- `--gateway-ip string` - Gateway IP; implies `--gateway-mode Explicit`
+- `--router-id string` - Connect the subnet to this router of the VPC
+- `--dhcp-range strings` - DHCP allocation ranges as `start-end` (repeatable)
+- `--dhcp-dns strings` - DNS servers announced by DHCP
+- `--dhcp-routes strings` - Host routes as `destination:next-hop`
+- `--tags strings` - Tags (comma-separated)
+- `--wait` - Wait until the subnet is Active
 
-**Create Basic Subnet (Auto-assigned CIDR):**
+A subnet with `--gateway-mode None` cannot be connected to a router.
+
+**Examples:**
 ```bash
-acloud network subnet create 689307f4745108d3c6343b5a --name subnet-1 --region "ITBG-Bergamo"
-```
+acloud network subnet create <vpc-id> --name web --cidr 10.0.1.0/24 --router-id <router-id>
 
-**Create Advanced Subnet (Custom CIDR with DHCP):**
-```bash
-acloud network subnet create 689307f4745108d3c6343b5a \
-  --name subnet-1 \
-  --region "ITBG-Bergamo" \
-  --cidr 10.0.1.0/24 \
-  --dhcp-enabled \
-  --dhcp-routes "0.0.0.0/0:10.0.0.1" \
-  --dhcp-dns "8.8.8.8" "8.8.4.4"
-```
-
-**Output:**
-```
-NAME         ID                        REGION          CIDR           STATUS
-subnet-1     1234567890abcdef          ITBG-Bergamo    10.0.1.0/24    Active
+acloud network subnet create <vpc-id> --name db --cidr 10.0.2.0/24 \
+  --gateway-ip 10.0.2.254 \
+  --dhcp-range 10.0.2.10-10.0.2.100 \
+  --dhcp-dns 1.1.1.1,8.8.8.8 \
+  --dhcp-routes 192.168.0.0/24:10.0.2.1
 ```
 
 ### Update Subnet
-Update an existing subnet's name, CIDR, tags, or DHCP configuration.
 
 ```bash
 acloud network subnet update <vpc-id> <subnet-id> [flags]
 ```
 
-**Arguments:**
-- `vpc-id` - The ID of the VPC
-- `subnet-id` - The ID of the subnet
+**Flags (at least one):**
+- `--tags strings` - New tags (replaces the current tags)
+- `--router-id string` - Connect the subnet to this router
+- `--disconnect-router` - Disconnect the subnet from its router (exclusive with `--router-id`)
+- `--dhcp-dns strings` - Replace the DHCP DNS servers (`--dhcp-dns ""` removes them)
+- `--dhcp-routes strings` - Replace the DHCP host routes (`--dhcp-routes ""` removes them)
+- `--wait` - Wait until the subnet is Active
 
-**Flags:**
-- `--name string` - New name for the subnet
-- `--cidr string` - New CIDR block
-- `--tags stringSlice` - Subnet tags (comma-separated or multiple flags)
-- `--dhcp-enabled` - Enable/disable DHCP for Advanced subnet type
-- `--dhcp-routes stringSlice` - DHCP routes for Advanced subnet type (format: `destination:gateway`)
-- `--dhcp-dns stringSlice` - DHCP DNS servers for Advanced subnet type
+The name, the CIDR, the gateway and the DHCP ranges cannot be changed. Fields you do
+not pass are kept.
 
-**Examples:**
-
-Update subnet name:
 ```bash
-acloud network subnet update 689307f4745108d3c6343b5a 1234567890abcdef --name new-subnet-name
-```
-
-Update DHCP routes for Advanced subnet:
-```bash
-acloud network subnet update 689307f4745108d3c6343b5a 1234567890abcdef \
-  --dhcp-routes "192.168.1.0/24:10.0.0.1" "0.0.0.0/0:10.0.0.1"
-```
-
-Update DHCP DNS servers:
-```bash
-acloud network subnet update 689307f4745108d3c6343b5a 1234567890abcdef \
-  --dhcp-dns "1.1.1.1" "1.0.0.1"
-```
-
-**Output:**
-```
-NAME              ID                        CIDR           STATUS
-new-subnet-name   1234567890abcdef          10.0.1.0/24    Active
+acloud network subnet update <vpc-id> <subnet-id> --disconnect-router
+acloud network subnet update <vpc-id> <subnet-id> --dhcp-dns 9.9.9.9
 ```
 
 ### Delete Subnet
-Delete a subnet from a VPC.
 
 ```bash
-acloud network subnet delete <vpc-id> <subnet-id>
+acloud network subnet delete <vpc-id> <subnet-id> [--yes] [--dry-run]
 ```
 
-**Arguments:**
-- `vpc-id` - The ID of the VPC
-- `subnet-id` - The ID of the subnet
-
-**Example:**
-```bash
-acloud network subnet delete 689307f4745108d3c6343b5a 1234567890abcdef
-```
-
-**Output:**
-```
-Subnet 1234567890abcdef deleted successfully!
-```
-
-## Shell Auto-completion
-
-Subnet commands support hierarchical auto-completion: the first TAB completes
-VPC IDs, the second completes subnet IDs scoped to the selected VPC.
-
-```bash
-# First argument — shows available VPC IDs
-acloud network subnet create <TAB>
-acloud network subnet list <TAB>
-acloud network subnet get <TAB>
-
-# Second argument — shows subnet IDs for the given VPC
-acloud network subnet get <vpc-id> <TAB>
-acloud network subnet update <vpc-id> <TAB>
-acloud network subnet delete <vpc-id> <TAB>
-```
-
-The `create` command only completes the first argument (VPC ID), since no existing subnet ID is needed.
-
-## Best Practices
-- Use descriptive names for subnets based on their purpose.
-- Avoid overlapping CIDR blocks between subnets.
-- For Advanced subnets, always enable DHCP with `--dhcp-enabled` when providing a custom CIDR.
-- Configure appropriate DHCP routes and DNS servers for Advanced subnets to ensure proper network connectivity.
-- Use Basic subnets when you don't need custom CIDR configuration.
-
-## Troubleshooting
-- Ensure the VPC is **Active** before creating subnets.
-- Check for CIDR conflicts when adding or updating subnets.
+A subnet with network interfaces cannot be deleted (409).
 
 ## Related Commands
+
 - [VPC](vpc.md)
-- [Security Group](securitygroup.md)
+- [Router](router.md)
+- [Network Interface](networkinterface.md)

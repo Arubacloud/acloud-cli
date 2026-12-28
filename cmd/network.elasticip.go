@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/Arubacloud/sdk-go/pkg/aruba"
 	"github.com/spf13/cobra"
@@ -22,17 +21,24 @@ func init() {
 
 	// Add flags for Elastic IP commands
 	elasticipCreateCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
-	elasticipCreateCmd.Flags().String("name", "", "Name for the Elastic IP")
-	elasticipCreateCmd.Flags().String("region", "", "Region code (e.g., IT-BG)")
+	elasticipCreateCmd.Flags().String("name", "", "Name for the Elastic IP (required)")
+	elasticipCreateCmd.Flags().String("region", "", "Region code (e.g., ITBG-Bergamo)")
+	elasticipCreateCmd.Flags().String("vpc-id", "", "ID of the VPC of the Internet Gateway (required)")
+	elasticipCreateCmd.Flags().String("router-id", "", "ID of the router of the Internet Gateway (required)")
+	elasticipCreateCmd.Flags().String("internet-gateway-id", "", "ID of the Internet Gateway the IP is allocated on (required, immutable)")
+	elasticipCreateCmd.Flags().String("network-interface-id", "", "ID of the Network Interface to associate (optional)")
 	elasticipCreateCmd.Flags().String("billing-period", string(aruba.BillingPeriodHour), "Billing period: Hour, Month, Year")
-	elasticipCreateCmd.MarkFlagRequired("name")
-	elasticipCreateCmd.MarkFlagRequired("region")
 	elasticipCreateCmd.Flags().StringSlice("tags", []string{}, "Tags (comma-separated)")
 	elasticipCreateCmd.Flags().Bool("wait", false, "Wait until the resource becomes Active (use --timeout to control the deadline)")
+	elasticipCreateCmd.MarkFlagRequired("name")
+	elasticipCreateCmd.MarkFlagRequired("vpc-id")
+	elasticipCreateCmd.MarkFlagRequired("router-id")
+	elasticipCreateCmd.MarkFlagRequired("internet-gateway-id")
 	elasticipGetCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 	elasticipUpdateCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
-	elasticipUpdateCmd.Flags().String("name", "", "New name for the Elastic IP")
-	elasticipUpdateCmd.Flags().StringSlice("tags", []string{}, "New tags (comma-separated)")
+	elasticipUpdateCmd.Flags().StringSlice("tags", []string{}, "New tags (comma-separated, replaces the current tags)")
+	elasticipUpdateCmd.Flags().String("network-interface-id", "", "Associate the Elastic IP with this Network Interface")
+	elasticipUpdateCmd.Flags().Bool("disassociate", false, "Disassociate the Elastic IP from its Network Interface")
 	elasticipUpdateCmd.Flags().Bool("wait", false, "Wait until the resource becomes Active (use --timeout to control the deadline)")
 	elasticipDeleteCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 	elasticipDeleteCmd.Flags().BoolP("yes", "y", false, "Skip confirmation prompt")
@@ -47,63 +53,49 @@ func init() {
 	elasticipDeleteCmd.ValidArgsFunction = completeElasticIPID
 }
 
+// elasticIPRef returns the Ref of a Network V2 Elastic IP.
+func elasticIPRef(projectID, eipID string) aruba.Ref {
+	return aruba.URI(networkV2Path(projectID, "elasticIps", eipID))
+}
+
 func completeElasticIPID(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
 	projectID, err := GetProjectID(cmd)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-
-	key := cacheKey("elasticip", projectID)
-	if cached, _ := completionCacheGet(key); cached != nil {
-		return filterCompletions(cached, toComplete), cobra.ShellCompDirectiveNoFileComp
-	}
-
-	client, err := GetArubaClient()
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	ctx := context.Background()
-	list, err := client.FromNetwork().ElasticIPs().List(ctx, aruba.URI("/projects/"+projectID))
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	var completions []string
-	if list != nil {
-		for _, eip := range list.Items() {
-			id := eip.ID()
-			if id != "" {
-				completions = append(completions, fmt.Sprintf("%s\t%s", id, eip.Name()))
-			}
-		}
-	}
-
-	completionCachePut(key, completions)
-	return filterCompletions(completions, toComplete), cobra.ShellCompDirectiveNoFileComp
+	return completeNetworkV2IDs(cacheKey("elasticip2", projectID), toComplete, func(ctx context.Context, c aruba.Client) ([]*aruba.ElasticIPV2, error) {
+		return listItems(c.FromNetworkV2().ElasticIPs().List(ctx, projectRef(projectID)))
+	})
 }
 
-// ElasticIP subcommands
 type elasticIPGetView struct {
-	ID, URI, Name, Region, Address, BillingPeriod, LinkedResources, CreatedAt, CreatedBy, Tags, Status string
+	networkV2View
+	Address, InternetGateway, Interface, BillingPeriod string
 }
 
 var elasticipCmd = &cobra.Command{
 	Use:   "elasticip",
 	Short: "Manage Elastic IPs",
-	Long:  `Perform CRUD operations on Elastic IPs in Aruba Cloud.`,
+	Long:  `Perform CRUD operations on Network V2 Elastic IPs in Aruba Cloud.`,
 }
 
 var elasticipCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a new Elastic IP",
-	Long: `Create a new static public IP address (Elastic IP) in the specified region.
+	Long: `Create a Network V2 Elastic IP on an Internet Gateway (paid hourly).
 
-The IP can be attached to a cloud server or VPN tunnel after creation.
+The Internet Gateway is immutable and is identified by --vpc-id, --router-id
+and --internet-gateway-id. The IP can be associated with a Network Interface
+at creation (--network-interface-id) or later with 'update'.`,
+	Example: `  acloud network elasticip create --name my-eip \
+    --vpc-id <vpc-id> --router-id <router-id> --internet-gateway-id <igw-id>
 
-Billing period: Hour (default), Month, or Year.`,
-	Example: `  acloud network elasticip create --name my-eip --region IT-BG
-  acloud network elasticip create --name prod-eip --region IT-BG --billing-period Month`,
+  acloud network elasticip create --name web-eip \
+    --vpc-id <vpc-id> --router-id <router-id> --internet-gateway-id <igw-id> \
+    --network-interface-id <nic-id>`,
 	Args: cobra.NoArgs,
 	RunE: NetworkElasticIPCreateRun,
 }
@@ -125,8 +117,16 @@ var elasticipGetCmd = &cobra.Command{
 var elasticipUpdateCmd = &cobra.Command{
 	Use:   "update <elastic-ip-id>",
 	Short: "Update an Elastic IP",
-	Args:  cobra.ExactArgs(1),
-	RunE:  NetworkElasticIPUpdateRun,
+	Long: `Update the tags or the association of a Network V2 Elastic IP. The name
+and the Internet Gateway cannot be changed.
+
+Without --network-interface-id or --disassociate the current association is
+left unchanged.`,
+	Example: `  acloud network elasticip update <eip-id> --tags env=prod
+  acloud network elasticip update <eip-id> --network-interface-id <nic-id>
+  acloud network elasticip update <eip-id> --disassociate`,
+	Args: cobra.ExactArgs(1),
+	RunE: NetworkElasticIPUpdateRun,
 }
 
 var elasticipDeleteCmd = &cobra.Command{
@@ -142,12 +142,16 @@ var elasticipDeleteCmd = &cobra.Command{
 
 // NetworkElasticIPCreateArgs holds the typed arguments for creating an Elastic IP.
 type NetworkElasticIPCreateArgs struct {
-	ProjectID     string
-	Name          string
-	Region        aruba.Region
-	BillingPeriod aruba.BillingPeriod
-	Tags          []string
-	Wait          bool
+	ProjectID          string
+	Name               string
+	Region             aruba.Region
+	VPCID              string
+	RouterID           string
+	InternetGatewayID  string
+	NetworkInterfaceID string
+	BillingPeriod      aruba.BillingPeriod
+	Tags               []string
+	Wait               bool
 }
 
 // NetworkElasticIPGetArgs holds the typed arguments for getting an Elastic IP.
@@ -158,12 +162,13 @@ type NetworkElasticIPGetArgs struct {
 
 // NetworkElasticIPUpdateArgs holds the typed arguments for updating an Elastic IP.
 type NetworkElasticIPUpdateArgs struct {
-	ProjectID   string
-	ID          string
-	Name        string
-	Tags        []string
-	TagsChanged bool
-	Wait        bool
+	ProjectID          string
+	ID                 string
+	Tags               []string
+	TagsChanged        bool
+	NetworkInterfaceID string
+	Disassociate       bool
+	Wait               bool
 }
 
 // NetworkElasticIPDeleteArgs holds the typed arguments for deleting an Elastic IP.
@@ -264,6 +269,18 @@ func (a *NetworkElasticIPCreateArgs) ParseFromCobraCommand(cmd *cobra.Command) e
 	} else {
 		errs = append(errs, err)
 	}
+	if a.VPCID, err = cmd.Flags().GetString("vpc-id"); err != nil {
+		errs = append(errs, err)
+	}
+	if a.RouterID, err = cmd.Flags().GetString("router-id"); err != nil {
+		errs = append(errs, err)
+	}
+	if a.InternetGatewayID, err = cmd.Flags().GetString("internet-gateway-id"); err != nil {
+		errs = append(errs, err)
+	}
+	if a.NetworkInterfaceID, err = cmd.Flags().GetString("network-interface-id"); err != nil {
+		errs = append(errs, err)
+	}
 	if s, err := cmd.Flags().GetString("billing-period"); err == nil {
 		a.BillingPeriod = aruba.BillingPeriod(s)
 	} else {
@@ -281,17 +298,14 @@ func (a *NetworkElasticIPCreateArgs) ParseFromCobraCommand(cmd *cobra.Command) e
 
 // ParseFromCobraCommand reads Cobra flags and positional args into the get args struct.
 func (a *NetworkElasticIPGetArgs) ParseFromCobraCommand(cmd *cobra.Command, cobraArgs []string) error {
-	var errs []error
 	var err error
-
 	if a.ProjectID, err = GetProjectID(cmd); err != nil {
-		errs = append(errs, err)
+		return err
 	}
 	if len(cobraArgs) > 0 {
 		a.ID = cobraArgs[0]
 	}
-
-	return errors.Join(errs...)
+	return nil
 }
 
 // ParseFromCobraCommand reads Cobra flags and positional args into the update args struct.
@@ -305,13 +319,16 @@ func (a *NetworkElasticIPUpdateArgs) ParseFromCobraCommand(cmd *cobra.Command, c
 	if len(cobraArgs) > 0 {
 		a.ID = cobraArgs[0]
 	}
-	if a.Name, err = cmd.Flags().GetString("name"); err != nil {
-		errs = append(errs, err)
-	}
 	if a.Tags, err = cmd.Flags().GetStringSlice("tags"); err != nil {
 		errs = append(errs, err)
 	}
 	a.TagsChanged = cmd.Flags().Changed("tags")
+	if a.NetworkInterfaceID, err = cmd.Flags().GetString("network-interface-id"); err != nil {
+		errs = append(errs, err)
+	}
+	if a.Disassociate, err = cmd.Flags().GetBool("disassociate"); err != nil {
+		errs = append(errs, err)
+	}
 	if a.Wait, err = cmd.Flags().GetBool("wait"); err != nil {
 		errs = append(errs, err)
 	}
@@ -342,15 +359,12 @@ func (a *NetworkElasticIPDeleteArgs) ParseFromCobraCommand(cmd *cobra.Command, c
 
 // ParseFromCobraCommand reads Cobra flags into the list args struct.
 func (a *NetworkElasticIPListArgs) ParseFromCobraCommand(cmd *cobra.Command) error {
-	var errs []error
 	var err error
-
 	if a.ProjectID, err = GetProjectID(cmd); err != nil {
-		errs = append(errs, err)
+		return err
 	}
 	a.CallOpts = listOpts(cmd)
-
-	return errors.Join(errs...)
+	return nil
 }
 
 // =============================================================================
@@ -360,27 +374,31 @@ func (a *NetworkElasticIPListArgs) ParseFromCobraCommand(cmd *cobra.Command) err
 // Validate checks the create args for correctness.
 func (a *NetworkElasticIPCreateArgs) Validate() error {
 	var errs []error
-
-	if len(a.Name) < 3 {
-		errs = append(errs, errors.New("--name must be at least 3 characters"))
+	if err := validateNetworkV2Name(a.Name); err != nil {
+		errs = append(errs, err)
 	}
-	if len(a.Name) > 64 {
-		errs = append(errs, errors.New("--name must be at most 64 characters"))
+	if err := validateNetworkV2Region(a.Region); err != nil {
+		errs = append(errs, err)
 	}
-	if !slices.Contains(validRegions, a.Region) {
-		errs = append(errs, fmt.Errorf("--region %q: must be one of %v", a.Region, validRegions))
+	if err := validateNetworkV2BillingPeriod(a.BillingPeriod); err != nil {
+		errs = append(errs, err)
 	}
-	if !slices.Contains(validBillingPeriods, a.BillingPeriod) {
-		errs = append(errs, fmt.Errorf("--billing-period %q: must be one of %v", a.BillingPeriod, validBillingPeriods))
+	if a.VPCID == "" {
+		errs = append(errs, errors.New("--vpc-id is required"))
 	}
-
+	if a.RouterID == "" {
+		errs = append(errs, errors.New("--router-id is required"))
+	}
+	if a.InternetGatewayID == "" {
+		errs = append(errs, errors.New("--internet-gateway-id is required"))
+	}
 	return errors.Join(errs...)
 }
 
 // Validate checks the get args for correctness.
 func (a *NetworkElasticIPGetArgs) Validate() error {
 	if a.ID == "" {
-		return errors.New("Elastic IP ID is required")
+		return errors.New("elastic IP ID is required")
 	}
 	return nil
 }
@@ -389,10 +407,13 @@ func (a *NetworkElasticIPGetArgs) Validate() error {
 func (a *NetworkElasticIPUpdateArgs) Validate() error {
 	var errs []error
 	if a.ID == "" {
-		errs = append(errs, errors.New("Elastic IP ID is required"))
+		errs = append(errs, errors.New("elastic IP ID is required"))
 	}
-	if a.Name == "" && !a.TagsChanged {
-		errs = append(errs, errors.New("at least one of --name or --tags must be provided"))
+	if !a.TagsChanged && a.NetworkInterfaceID == "" && !a.Disassociate {
+		errs = append(errs, errors.New("at least one of --tags, --network-interface-id or --disassociate must be provided"))
+	}
+	if a.NetworkInterfaceID != "" && a.Disassociate {
+		errs = append(errs, errors.New("--network-interface-id and --disassociate are mutually exclusive"))
 	}
 	return errors.Join(errs...)
 }
@@ -400,7 +421,7 @@ func (a *NetworkElasticIPUpdateArgs) Validate() error {
 // Validate checks the delete args for correctness.
 func (a *NetworkElasticIPDeleteArgs) Validate() error {
 	if a.ID == "" {
-		return errors.New("Elastic IP ID is required")
+		return errors.New("elastic IP ID is required")
 	}
 	return nil
 }
@@ -419,64 +440,49 @@ func (a *NetworkElasticIPListArgs) Validate() error {
 
 // NetworkElasticIPCreate creates an Elastic IP using the provided args and client.
 func NetworkElasticIPCreate(ctx context.Context, client aruba.Client, args NetworkElasticIPCreateArgs) error {
-	eip := aruba.NewElasticIP().
-		InProject(aruba.URI("/projects/" + args.ProjectID)).
+	eip := aruba.NewElasticIPV2().
+		InProject(projectRef(args.ProjectID)).
 		Named(args.Name).
-		InRegion(args.Region).
+		ViaInternetGateway(internetGatewayRef(args.ProjectID, args.VPCID, args.RouterID, args.InternetGatewayID)).
 		BilledBy(args.BillingPeriod).
 		RetaggedAs(args.Tags...)
+	if args.Region != "" {
+		eip.InRegion(args.Region)
+	}
+	if args.NetworkInterfaceID != "" {
+		eip.AssociatedWith(networkInterfaceRef(args.ProjectID, args.NetworkInterfaceID))
+	}
 
-	created, err := client.FromNetwork().ElasticIPs().Create(ctx, eip)
+	created, err := client.FromNetworkV2().ElasticIPs().Create(ctx, eip)
 	if err != nil {
 		return fmt.Errorf("creating Elastic IP: %w", apiErrFromV2(err))
 	}
-
-	if created != nil && created.Raw() != nil {
-		raw := created.Raw()
-		fmt.Printf("\n%s\n", msgCreated("Elastic IP", args.Name))
-		id := ""
-		if raw.Metadata.ID != nil {
-			id = *raw.Metadata.ID
-			fmt.Printf("ID:      %s\n", id)
-		}
-		if raw.Metadata.Name != nil {
-			fmt.Printf("Name:    %s\n", *raw.Metadata.Name)
-		}
-		if raw.Properties.Address != nil {
-			fmt.Printf("Address: %s\n", *raw.Properties.Address)
-		}
-		if len(raw.Metadata.Tags) > 0 {
-			fmt.Printf("Tags:    %v\n", raw.Metadata.Tags)
-		}
-		if args.Wait && id != "" {
-			getter := func(ctx context.Context) (string, error) {
-				res, err := client.FromNetwork().ElasticIPs().Get(ctx, aruba.ElasticIPRef(args.ProjectID, id))
-				if err != nil {
-					return "", apiErrFromV2(err)
-				}
-				if res == nil || res.Raw() == nil || res.Raw().Status.State == nil {
-					return "", nil
-				}
-				return string(*res.Raw().Status.State), nil
-			}
-			if err := WaitUntilActive(ctx, getter, "Elastic IP", args.Name); err != nil {
-				return err
-			}
-		}
-	} else {
+	if created == nil || created.Raw() == nil {
 		fmt.Println(msgCreatedAsync("Elastic IP", args.Name))
+		return nil
+	}
+	fmt.Printf("\n%s\n", msgCreated("Elastic IP", args.Name))
+	printNetworkV2Summary(created)
+	if addr := created.Address(); addr != "" {
+		fmt.Printf("Address: %s\n", addr)
+	}
+	if args.Wait && created.ID() != "" {
+		ref := elasticIPRef(args.ProjectID, created.ID())
+		return waitNetworkV2(ctx, func(ctx context.Context) (*aruba.ElasticIPV2, error) {
+			return client.FromNetworkV2().ElasticIPs().Get(ctx, ref)
+		}, "Elastic IP", args.Name)
 	}
 	return nil
 }
 
 // NetworkElasticIPGet retrieves and displays an Elastic IP's details.
 func NetworkElasticIPGet(ctx context.Context, client aruba.Client, args NetworkElasticIPGetArgs) error {
-	eip, err := client.FromNetwork().ElasticIPs().Get(ctx, aruba.ElasticIPRef(args.ProjectID, args.ID))
+	eip, err := client.FromNetworkV2().ElasticIPs().Get(ctx, elasticIPRef(args.ProjectID, args.ID))
 	if err != nil {
 		return fmt.Errorf("getting Elastic IP details: %w", apiErrFromV2(err))
 	}
-
 	if eip == nil || eip.Raw() == nil {
+		fmt.Println("Elastic IP not found or no data returned.")
 		return nil
 	}
 	format := resolveOutputFormat()
@@ -484,157 +490,86 @@ func NetworkElasticIPGet(ctx context.Context, client aruba.Client, args NetworkE
 		PrintOutput(eip, nil, nil)
 		return nil
 	}
-	raw := eip.Raw()
-	view := elasticIPGetView{
-		LinkedResources: fmt.Sprintf("%d", len(raw.Properties.LinkedResources)),
-		Tags:            "[]",
-	}
-	if raw.Metadata.ID != nil {
-		view.ID = *raw.Metadata.ID
-	}
-	if raw.Metadata.URI != nil {
-		view.URI = *raw.Metadata.URI
-	}
-	if raw.Metadata.Name != nil {
-		view.Name = *raw.Metadata.Name
-	}
-	if raw.Metadata.LocationResponse != nil {
-		view.Region = string(raw.Metadata.LocationResponse.Value)
-	}
-	if raw.Properties.Address != nil {
-		view.Address = *raw.Properties.Address
-	}
-	if raw.Properties.BillingPlanCommon != nil && raw.Properties.BillingPlanCommon.BillingPeriod != nil {
-		view.BillingPeriod = string(*raw.Properties.BillingPlanCommon.BillingPeriod)
-	}
-	if raw.Metadata.CreationDate != nil {
-		view.CreatedAt = raw.Metadata.CreationDate.Format(DateLayout)
-	}
-	if raw.Metadata.CreatedBy != nil {
-		view.CreatedBy = *raw.Metadata.CreatedBy
-	}
-	if len(raw.Metadata.Tags) > 0 {
-		view.Tags = fmt.Sprintf("%v", raw.Metadata.Tags)
-	}
-	if raw.Status.State != nil {
-		view.Status = string(*raw.Status.State)
-	}
-	return renderGet(elasticIPGetTmpl, view)
+	return renderGet(elasticIPGetTmpl, elasticIPGetView{
+		networkV2View:   newNetworkV2View(eip),
+		Address:         eip.Address(),
+		InternetGateway: eip.InternetGatewayURI(),
+		Interface:       eip.AssociatedInterfaceURI(),
+		BillingPeriod:   string(eip.BillingPeriod()),
+	})
 }
 
-// NetworkElasticIPUpdate updates an Elastic IP's name and/or tags.
+// NetworkElasticIPUpdate updates an Elastic IP (GET, modify, PUT of the full
+// body). The association is changed only when --network-interface-id or
+// --disassociate is given: an update of the tags keeps it as it is.
 func NetworkElasticIPUpdate(ctx context.Context, client aruba.Client, args NetworkElasticIPUpdateArgs) error {
-	eip, err := client.FromNetwork().ElasticIPs().Get(ctx, aruba.ElasticIPRef(args.ProjectID, args.ID))
+	ref := elasticIPRef(args.ProjectID, args.ID)
+	eip, err := client.FromNetworkV2().ElasticIPs().Get(ctx, ref)
 	if err != nil {
 		return fmt.Errorf("getting Elastic IP details: %w", apiErrFromV2(err))
 	}
-
 	if eip == nil || eip.Raw() == nil {
-		return fmt.Errorf("Elastic IP not found")
+		return fmt.Errorf("elastic IP not found")
 	}
-
-	if eip.Raw().Status.State != nil && *eip.Raw().Status.State == StateInCreation {
+	if eip.State() == StateInCreation {
 		return fmt.Errorf("cannot update Elastic IP while it is in 'InCreation' state. Please wait until the Elastic IP is fully created")
 	}
-
-	if args.Name != "" {
-		eip.Named(args.Name)
-	}
-	if len(args.Tags) > 0 {
+	if args.TagsChanged {
 		eip.RetaggedAs(args.Tags...)
 	}
+	switch {
+	case args.NetworkInterfaceID != "":
+		eip.AssociatedWith(networkInterfaceRef(args.ProjectID, args.NetworkInterfaceID))
+	case args.Disassociate:
+		eip.Disassociated()
+	}
 
-	updated, err := client.FromNetwork().ElasticIPs().Update(ctx, eip)
+	updated, err := client.FromNetworkV2().ElasticIPs().Update(ctx, eip)
 	if err != nil {
 		return fmt.Errorf("updating Elastic IP: %w", apiErrFromV2(err))
 	}
-
-	if updated != nil && updated.Raw() != nil {
-		raw := updated.Raw()
-		fmt.Printf("\n%s\n", msgUpdated("Elastic IP", args.ID))
-		if raw.Metadata.ID != nil {
-			fmt.Printf("ID:      %s\n", *raw.Metadata.ID)
-		}
-		if raw.Metadata.Name != nil {
-			fmt.Printf("Name:    %s\n", *raw.Metadata.Name)
-		}
-		if len(raw.Metadata.Tags) > 0 {
-			fmt.Printf("Tags:    %v\n", raw.Metadata.Tags)
-		}
-		if args.Wait && args.ID != "" {
-			getter := func(ctx context.Context) (string, error) {
-				res, err := client.FromNetwork().ElasticIPs().Get(ctx, aruba.ElasticIPRef(args.ProjectID, args.ID))
-				if err != nil {
-					return "", apiErrFromV2(err)
-				}
-				if res == nil || res.Raw() == nil || res.Raw().Status.State == nil {
-					return "", nil
-				}
-				return string(*res.Raw().Status.State), nil
-			}
-			if err := WaitUntilActive(ctx, getter, "Elastic IP", args.ID); err != nil {
-				return err
-			}
-		}
-	} else {
+	if updated == nil || updated.Raw() == nil {
 		fmt.Println(msgUpdatedAsync("Elastic IP", args.ID))
+		return nil
+	}
+	fmt.Printf("\n%s\n", msgUpdated("Elastic IP", args.ID))
+	printNetworkV2Summary(updated)
+	if args.Wait {
+		return waitNetworkV2(ctx, func(ctx context.Context) (*aruba.ElasticIPV2, error) {
+			return client.FromNetworkV2().ElasticIPs().Get(ctx, ref)
+		}, "Elastic IP", args.ID)
 	}
 	return nil
 }
 
 // NetworkElasticIPDelete deletes an Elastic IP.
 func NetworkElasticIPDelete(ctx context.Context, client aruba.Client, args NetworkElasticIPDeleteArgs) error {
-	err := client.FromNetwork().ElasticIPs().Delete(ctx, aruba.ElasticIPRef(args.ProjectID, args.ID))
-	if err != nil {
+	if err := client.FromNetworkV2().ElasticIPs().Delete(ctx, elasticIPRef(args.ProjectID, args.ID)); err != nil {
 		return fmt.Errorf("deleting Elastic IP: %w", apiErrFromV2(err))
 	}
 	fmt.Println(msgDeleted("Elastic IP", args.ID))
 	return nil
 }
 
-// NetworkElasticIPList lists all Elastic IPs in a project.
+// NetworkElasticIPList lists the Elastic IPs of a project.
 func NetworkElasticIPList(ctx context.Context, client aruba.Client, args NetworkElasticIPListArgs) error {
-	list, err := client.FromNetwork().ElasticIPs().List(ctx, projectRef(args.ProjectID), args.CallOpts...)
+	list, err := client.FromNetworkV2().ElasticIPs().List(ctx, projectRef(args.ProjectID), args.CallOpts...)
 	if err != nil {
 		return fmt.Errorf("listing Elastic IPs: %w", apiErrFromV2(err))
 	}
-
 	if list == nil || len(list.Items()) == 0 {
 		fmt.Println("No Elastic IPs found")
 		return nil
 	}
-	renderList(list, []ListColumn[*aruba.ElasticIP]{
-		{TableColumn: TableColumn{Header: "NAME", Width: 30}, Value: func(e *aruba.ElasticIP) string {
-			if r := e.Raw(); r != nil && r.Metadata.Name != nil {
-				return *r.Metadata.Name
+	renderList(list, networkV2Columns(
+		ListColumn[*aruba.ElasticIPV2]{TableColumn: TableColumn{Header: "ADDRESS", Width: 16}, Value: func(e *aruba.ElasticIPV2) string { return e.Address() }},
+		ListColumn[*aruba.ElasticIPV2]{TableColumn: TableColumn{Header: "INTERFACE", Width: 26}, Value: func(e *aruba.ElasticIPV2) string {
+			if uri := e.AssociatedInterfaceURI(); uri != "" {
+				return extractIDFromURI(uri)
 			}
 			return ""
 		}},
-		{TableColumn: TableColumn{Header: "ID", Width: 26}, Value: func(e *aruba.ElasticIP) string {
-			if r := e.Raw(); r != nil && r.Metadata.ID != nil {
-				return *r.Metadata.ID
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "REGION", Width: 18}, Value: func(e *aruba.ElasticIP) string {
-			if r := e.Raw(); r != nil && r.Metadata.LocationResponse != nil {
-				return string(r.Metadata.LocationResponse.Value)
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "ADDRESS", Width: 16}, Value: func(e *aruba.ElasticIP) string {
-			if r := e.Raw(); r != nil && r.Properties.Address != nil {
-				return *r.Properties.Address
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "STATUS", Width: 15}, Value: func(e *aruba.ElasticIP) string {
-			if r := e.Raw(); r != nil && r.Status.State != nil {
-				return string(*r.Status.State)
-			}
-			return ""
-		}},
-	}, list.Items(), func(e *aruba.ElasticIP) bool { return e.Raw() != nil })
+	), list.Items(), func(e *aruba.ElasticIPV2) bool { return e.Raw() != nil })
 	return nil
 }
 
@@ -732,10 +667,10 @@ func NetworkElasticIPDeleteRun(cmd *cobra.Command, cobraArgs []string) error {
 	defer cancel()
 
 	if args.DryRun {
-		if _, err := client.FromNetwork().ElasticIPs().Get(ctx, aruba.ElasticIPRef(args.ProjectID, args.ID)); err != nil {
-			return fmt.Errorf("dry-run: elastic IP not found or inaccessible: %w", apiErrFromV2(err))
+		if _, err := client.FromNetworkV2().ElasticIPs().Get(ctx, elasticIPRef(args.ProjectID, args.ID)); err != nil {
+			return fmt.Errorf("dry-run: Elastic IP not found or inaccessible: %w", apiErrFromV2(err))
 		}
-		fmt.Println(msgDryRun("elastic IP", args.ID))
+		fmt.Println(msgDryRun("Elastic IP", args.ID))
 		return nil
 	}
 

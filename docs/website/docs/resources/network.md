@@ -2,90 +2,94 @@
 
 The `network` category provides commands for managing network resources in Aruba Cloud.
 
+:::info Network V2
+Starting with acloud 2.0, `vpc`, `subnet`, `router`, `internetgateway`,
+`networkinterface`, `securitygroup`, `securityrule`, `elasticip` and
+`vpcpeering` use **Network V2** (API version 2.0). To manage Network V1
+resources, use acloud 1.x. `vpntunnel`, `vpnroute` and `loadbalancer` are
+unchanged.
+
+Network V1 resources of the project also appear in `list` and `get`, but
+they are read-only through Network V2: changing or deleting them, or using
+them as a reference for a V2 resource, fails with
+`NETWORK.REFERENCE.VERSION_MISMATCH`.
+:::
+
+## Resource Model
+
+```
+project
+├── vpc                        (address space, billing period)
+│   ├── subnet                 (CIDR, gateway, DHCP, optional router)
+│   └── router                 (one per VPC)
+│       └── internetgateway    (one per router, paid)
+├── networkinterface           (a port on a subnet, with security groups)
+├── securitygroup              (project scoped)
+│   └── securityrule           (immutable)
+├── elasticip                  (allocated on an internet gateway, paid)
+└── vpcpeering                 (between two VPCs of the project)
+```
+
+A typical setup: a VPC, a router in the VPC, subnets routed by the router,
+an internet gateway on the router, network interfaces on the subnets, and
+Elastic IPs on the gateway associated with the interfaces.
+
+Parent resources are given as positional arguments (for example
+`acloud network subnet get <vpc-id> <subnet-id>`). Other references are
+flags named after the resource (`--router-id`, `--subnet-id`,
+`--security-group-id`, `--network-interface-id`, ...).
+
 ## Available Resources
 
-### [VPC](network/vpc.md)
+| Resource | Scope | Commands | Documentation |
+|----------|-------|----------|---------------|
+| VPC | project | create, get, update (tags), delete, list | [vpc](network/vpc.md) |
+| Subnet | VPC | create, get, update, delete, list | [subnet](network/subnet.md) |
+| Router | VPC | create, get, update (tags), delete, list | [router](network/router.md) |
+| Internet Gateway | router | create, get, update (tags), delete, list | [internetgateway](network/internetgateway.md) |
+| Network Interface | project | create, get, update, delete, list | [networkinterface](network/networkinterface.md) |
+| Security Group | project | create, get, update, delete, list | [securitygroup](network/securitygroup.md) |
+| Security Rule | security group | create, get, delete, list | [securityrule](network/securityrule.md) |
+| Elastic IP | project | create, get, update, delete, list | [elasticip](network/elasticip.md) |
+| VPC Peering | project | create, get, update (tags), delete, list | [vpcpeering](network/vpcpeering.md) |
+| Load Balancer | project | get, list | [loadbalancer](network/loadbalancer.md) |
+| VPN Tunnel | project | create, get, update, delete, list | [vpntunnel](network/vpntunnel.md) |
+| VPN Route | VPN tunnel | create, get, update, delete, list | [vpnroute](network/vpnroute.md) |
 
-Virtual Private Clouds (VPCs) provide isolated network environments for your resources.
+## Quick Start
 
-**Quick Commands:**
 ```bash
-# List all VPCs
-acloud network vpc list
+# 1. VPC with its address space
+acloud network vpc create --name prod-vpc --cidr 10.0.0.0/16 --wait
 
-# Get VPC details
-acloud network vpc get <vpc-id>
+# 2. Router (one per VPC)
+acloud network router create <vpc-id> --name prod-router --wait
 
-# Create a VPC
-acloud network vpc create --name "my-vpc" --region ITBG-Bergamo
+# 3. Subnet routed by the router
+acloud network subnet create <vpc-id> --name web --cidr 10.0.1.0/24 \
+  --router-id <router-id> --wait
 
-# Update a VPC
-acloud network vpc update <vpc-id> --name "new-name" --tags tag1,tag2
+# 4. Internet gateway on the router
+acloud network internetgateway create <vpc-id> <router-id> --name prod-igw --wait
 
-# Delete a VPC
-acloud network vpc delete <vpc-id>
+# 5. Security group and rule
+acloud network securitygroup create --name web-sg --wait
+acloud network securityrule create <securitygroup-id> --name allow-https \
+  --direction Ingress --protocol TCP --port 443 --remote-cidr 0.0.0.0/0
+
+# 6. Network interface on the subnet
+acloud network networkinterface create --name web-nic \
+  --vpc-id <vpc-id> --subnet-id <subnet-id> --security-group-id <securitygroup-id> --wait
+
+# 7. Elastic IP on the gateway, associated with the interface
+acloud network elasticip create --name web-eip \
+  --vpc-id <vpc-id> --router-id <router-id> --internet-gateway-id <igw-id> \
+  --network-interface-id <nic-id> --wait
 ```
 
-### [Elastic IP](network/elasticip.md)
-
-Elastic IPs are static public IP addresses that can be assigned to your resources.
-
-**Quick Commands:**
-```bash
-# List all Elastic IPs
-acloud network elasticip list
-
-# Get Elastic IP details
-acloud network elasticip get <eip-id>
-
-# Create an Elastic IP
-acloud network elasticip create --name "my-eip" --region ITBG-Bergamo --billing-period Hour
-
-# Update an Elastic IP
-acloud network elasticip update <eip-id> --name "new-name" --tags tag1,tag2
-
-# Delete an Elastic IP
-acloud network elasticip delete <eip-id>
-```
-
-### [Security Rule](network/securityrule.md)
-
-Security Rules define the firewall rules for Security Groups. They specify direction (Ingress/Egress), protocol, ports, and target (IP addresses or Security Groups).
-
-**Quick Commands:**
-```bash
-# List all security rules for a security group
-acloud network securityrule list <vpc-id> <securitygroup-id>
-
-# Get security rule details
-acloud network securityrule get <vpc-id> <securitygroup-id> <securityrule-id>
-
-# Create a security rule
-acloud network securityrule create <vpc-id> <securitygroup-id> \
-  --name "allow-http" --region ITBG-Bergamo \
-  --direction Ingress --protocol TCP --port 80 \
-  --target-kind Ip --target-value "0.0.0.0/0"
-
-# Update a security rule
-acloud network securityrule update <vpc-id> <securitygroup-id> <securityrule-id> \
-  --port 443
-
-# Delete a security rule
-acloud network securityrule delete <vpc-id> <securitygroup-id> <securityrule-id>
-```
-
-### [Load Balancer](network/loadbalancer.md)
-
-Load Balancers distribute traffic across multiple resources. Note: Load Balancers are read-only via the CLI.
-
-**Quick Commands:**
-```bash
-# List all Load Balancers
-acloud network loadbalancer list
-
-# Get Load Balancer details
-acloud network loadbalancer get <lb-id>
-```
+Delete in the reverse order: Elastic IPs, network interfaces, internet
+gateway, subnets, router, VPC. A resource that is still referenced is not
+deleted (the API answers 409 with the linked resources).
 
 ## Common Patterns
 
@@ -94,203 +98,78 @@ acloud network loadbalancer get <lb-id>
 All network commands support project context. Set a context to avoid specifying `--project-id` every time:
 
 ```bash
-# Set current context
 acloud context use my-project
-
-# Now you can run commands without --project-id
 acloud network vpc list
-acloud network elasticip list
 ```
+
+### Updates
+
+`update` reads the resource, changes the fields you pass and sends the whole
+resource back. Fields you do not pass are kept as they are. Some fields can
+only be set at creation (for example the VPC address space, the subnet CIDR,
+the router edition, the internet gateway of an Elastic IP): see each page
+for the fields that can be updated.
+
+`--tags` replaces all the tags of the resource.
+
+Names cannot be changed after creation, except for security groups
+(`securitygroup update --name`).
+
+### Regions
+
+`--region` is optional for Network V2 resources: when omitted, the API uses
+the default region. Supported regions:
+- `ITBG-Bergamo` - Italy, Bergamo
+
+### Waiting for Provisioning
+
+Pass `--wait` to `create` and `update` to block until the resource is
+`Active` (use the global `--timeout` flag to change the deadline).
 
 ### Shell Auto-completion
 
-The CLI provides intelligent auto-completion for resource IDs:
+Resource IDs, including parent IDs in positional slots, are completed with TAB:
 
 ```bash
-# Type the command and press TAB to see available VPC IDs
-acloud network vpc get <TAB>
-
-# Type the command and press TAB to see available Elastic IP IDs
-acloud network elasticip update <TAB>
+acloud network subnet get <TAB>            # VPC IDs
+acloud network subnet get <vpc-id> <TAB>   # subnet IDs of the VPC
 ```
 
-### Tagging Resources
+### Deleting
 
-Use tags to organize and categorize your network resources:
-
-```bash
-# Create with tags
-acloud network vpc create --name "prod-vpc" --region ITBG-Bergamo --tags production,critical
-
-# Update tags
-acloud network vpc update <vpc-id> --tags production,updated,network
-acloud network elasticip update <eip-id> --tags production,public
-```
-
-### Regional Resources
-
-Network resources are regional. Supported regions:
-- `ITBG-Bergamo` - Italy, Bergamo
-
-Specify the region when creating resources:
-
-```bash
-acloud network vpc create --name "my-vpc" --region ITBG-Bergamo
-acloud network elasticip create --name "my-eip" --region ITBG-Bergamo --billing-period Hour
-```
-
-## Resource Lifecycle
-
-### VPC Lifecycle
-1. **InCreation** - VPC is being created
-2. **Active** - VPC is ready to use
-3. **Deleting** - VPC is being deleted
-
-### Elastic IP Lifecycle
-1. **InCreation** - Elastic IP is being created
-2. **NotUsed** - Elastic IP is created but not attached
-3. **InUse** - Elastic IP is attached to a resource
-
-### Load Balancer Lifecycle
-1. **InCreation** - Load Balancer is being created
-2. **Active** - Load Balancer is ready to use
-
-### State Restrictions
-
-- Resources cannot be updated while in **InCreation** state
-- Resources in **Deleting** state will be removed automatically
-
-## Best Practices
-
-1. **Use Descriptive Names**: Give your resources meaningful names for easier management
-   ```bash
-   acloud network vpc create --name "production-vpc" --region ITBG-Bergamo
-   ```
-
-2. **Tag Your Resources**: Use tags to organize resources by environment, team, or purpose
-   ```bash
-   acloud network vpc update <vpc-id> --tags production,team-devops,critical
-   ```
-
-3. **Use Contexts**: Set up project contexts to streamline your workflow
-   ```bash
-   acloud context create prod-env --project-id <project-id>
-   acloud context use prod-env
-   ```
-
-4. **Check Status Before Updates**: Ensure resources are not in transitional states
-   ```bash
-   acloud network vpc get <vpc-id>
-   # Check that Status is "Active" before updating
-   acloud network vpc update <vpc-id> --name "new-name"
-   ```
-
-5. **Use Confirmation Flags**: Skip confirmation prompts in scripts with `--yes`
-   ```bash
-   acloud network vpc delete <vpc-id> --yes
-   ```
-
-## Examples
-
-### Setting Up a New Network Environment
-
-```bash
-# Create a VPC
-acloud network vpc create \
-  --name "production-vpc" \
-  --region ITBG-Bergamo \
-  --tags production,network
-
-# Create an Elastic IP for external access
-acloud network elasticip create \
-  --name "prod-api-ip" \
-  --region ITBG-Bergamo \
-  --billing-period Month \
-  --tags production,api
-
-# List all resources
-acloud network vpc list
-acloud network elasticip list
-```
-
-### Updating Network Resources
-
-```bash
-# Update VPC tags
-acloud network vpc update <vpc-id> --tags production,updated,critical
-
-# Rename Elastic IP
-acloud network elasticip update <eip-id> --name "prod-api-gateway-ip"
-
-# Update both name and tags
-acloud network elasticip update <eip-id> \
-  --name "new-name" \
-  --tags production,critical,frontend
-```
-
-### Cleaning Up Resources
-
-```bash
-# Delete Elastic IP (with confirmation)
-acloud network elasticip delete <eip-id>
-
-# Delete VPC without confirmation prompt
-acloud network vpc delete <vpc-id> --yes
-
-# Check remaining resources
-acloud network vpc list
-acloud network elasticip list
-```
+`delete` asks for confirmation; pass `--yes` (`-y`) in scripts. `--dry-run`
+checks that the resource exists without deleting it.
 
 ## Troubleshooting
 
 ### "Cannot update resource while in InCreation state"
 
-Wait for the resource to finish creation before attempting updates:
+Wait for the resource to become `Active` (or create it with `--wait`).
 
-```bash
-# Check current status
-acloud network vpc get <vpc-id>
+### `NETWORK.REFERENCE.VERSION_MISMATCH`
 
-# Wait for Status to show "Active", then retry
-acloud network vpc update <vpc-id> --name "new-name"
-```
+The resource, or a resource it references, is a Network V1 resource (404
+when the V1 resource is in the path, 400 when it is referenced in the
+request body). V1 resources are read-only through the V2 API: manage them
+with acloud 1.x.
 
-### "Failed to create VPC - Status: 400"
+### 409 on delete
 
-Ensure you're using the correct region format:
-
-```bash
-# Correct format
-acloud network vpc create --name "my-vpc" --region ITBG-Bergamo
-
-# Incorrect format (will fail)
-acloud network vpc create --name "my-vpc" --region eu-west-1
-```
-
-### "Error: required flag(s) 'project-id' not set"
-
-Either set a project context or provide the project ID explicitly:
-
-```bash
-# Option 1: Use context
-acloud context use my-project
-acloud network vpc list
-
-# Option 2: Provide project ID
-acloud network vpc list --project-id <project-id>
-```
+The resource is still used by other resources (for example a VPC with
+subnets, or a subnet with network interfaces). Delete those first.
 
 ## Related Documentation
 
-- [VPC Documentation](network/vpc.md)
-- [Subnet Documentation](network/subnet.md)
-- [Security Group Documentation](network/securitygroup.md)
-- [Security Rule Documentation](network/securityrule.md)
-- [Elastic IP Documentation](network/elasticip.md)
-- [Load Balancer Documentation](network/loadbalancer.md)
-- [VPC Peering Documentation](network/vpcpeering.md)
-- [VPC Peering Route Documentation](network/vpcpeeringroute.md)
-- [VPN Tunnel Documentation](network/vpntunnel.md)
-- [VPN Tunnel Route Documentation](network/vpnroute.md)
+- [VPC](network/vpc.md)
+- [Subnet](network/subnet.md)
+- [Router](network/router.md)
+- [Internet Gateway](network/internetgateway.md)
+- [Network Interface](network/networkinterface.md)
+- [Security Group](network/securitygroup.md)
+- [Security Rule](network/securityrule.md)
+- [Elastic IP](network/elasticip.md)
+- [VPC Peering](network/vpcpeering.md)
+- [Load Balancer](network/loadbalancer.md)
+- [VPN Tunnel](network/vpntunnel.md)
+- [VPN Route](network/vpnroute.md)
 - [Context Management](../configuration.md#context-management)

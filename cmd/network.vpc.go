@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/Arubacloud/sdk-go/pkg/aruba"
 	"github.com/spf13/cobra"
@@ -22,16 +21,20 @@ func init() {
 
 	// Add flags for VPC commands
 	vpcCreateCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
-	vpcCreateCmd.Flags().String("name", "", "Name for the VPC")
-	vpcCreateCmd.Flags().String("region", "", "Region code (e.g., IT-BG)")
+	vpcCreateCmd.Flags().String("name", "", "Name for the VPC (required, immutable)")
+	vpcCreateCmd.Flags().String("cidr", "", "IPv4 address space (RFC 1918), e.g. 10.20.0.0/16 (required, immutable)")
+	vpcCreateCmd.Flags().String("region", "", "Region code (e.g., ITBG-Bergamo)")
+	vpcCreateCmd.Flags().Int("subnet-prefix-min", 0, "Minimum prefix length of the subnets (set together with --subnet-prefix-max and --subnet-prefix-default)")
+	vpcCreateCmd.Flags().Int("subnet-prefix-max", 0, "Maximum prefix length of the subnets")
+	vpcCreateCmd.Flags().Int("subnet-prefix-default", 0, "Default prefix length of the subnets")
+	vpcCreateCmd.Flags().String("billing-period", string(aruba.BillingPeriodHour), "Billing period: Hour, Month, Year (the VPC is ordered at zero price)")
 	vpcCreateCmd.Flags().StringSlice("tags", []string{}, "Tags (comma-separated)")
 	vpcCreateCmd.Flags().Bool("wait", false, "Wait until the resource becomes Active (use --timeout to control the deadline)")
 	vpcCreateCmd.MarkFlagRequired("name")
-	vpcCreateCmd.MarkFlagRequired("region")
+	vpcCreateCmd.MarkFlagRequired("cidr")
 	vpcGetCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 	vpcUpdateCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
-	vpcUpdateCmd.Flags().String("name", "", "New name for the VPC")
-	vpcUpdateCmd.Flags().StringSlice("tags", []string{}, "New tags (comma-separated)")
+	vpcUpdateCmd.Flags().StringSlice("tags", []string{}, "New tags (comma-separated, replaces the current tags)")
 	vpcUpdateCmd.Flags().Bool("wait", false, "Wait until the resource becomes Active (use --timeout to control the deadline)")
 	vpcDeleteCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 	vpcDeleteCmd.Flags().BoolP("yes", "y", false, "Skip confirmation prompt")
@@ -46,6 +49,11 @@ func init() {
 	vpcDeleteCmd.ValidArgsFunction = completeVPCID
 }
 
+// vpcRef returns the Ref of a Network V2 VPC.
+func vpcRef(projectID, vpcID string) aruba.Ref {
+	return aruba.URI(networkV2Path(projectID, "vpcs", vpcID))
+}
+
 // Completion functions for network resources
 
 func completeVPCID(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
@@ -53,57 +61,34 @@ func completeVPCID(cmd *cobra.Command, args []string, toComplete string) ([]stri
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-
-	key := cacheKey("vpc", projectID)
-	if cached, _ := completionCacheGet(key); cached != nil {
-		return filterCompletions(cached, toComplete), cobra.ShellCompDirectiveNoFileComp
-	}
-
-	client, err := GetArubaClient()
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	ctx := context.Background()
-	list, err := client.FromNetwork().VPCs().List(ctx, aruba.URI("/projects/"+projectID))
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	var completions []string
-	if list != nil {
-		for _, vpc := range list.Items() {
-			id := vpc.ID()
-			if id != "" {
-				completions = append(completions, fmt.Sprintf("%s\t%s", id, vpc.Name()))
-			}
-		}
-	}
-
-	completionCachePut(key, completions)
-	return filterCompletions(completions, toComplete), cobra.ShellCompDirectiveNoFileComp
+	return completeNetworkV2IDs(cacheKey("vpc2", projectID), toComplete, func(ctx context.Context, c aruba.Client) ([]*aruba.VPCV2, error) {
+		return listItems(c.FromNetworkV2().VPCs().List(ctx, projectRef(projectID)))
+	})
 }
 
 // VPC subcommands
 type vpcGetView struct {
-	ID, URI, Name, Region, Default, LinkedResources, CreatedAt, CreatedBy, Tags, Status string
+	networkV2View
+	CIDR, SubnetPrefixLength, BillingPeriod, Router, LinkedResources string
 }
 
 var vpcCmd = &cobra.Command{
 	Use:   "vpc",
 	Short: "Manage VPCs",
-	Long:  `Perform CRUD operations on VPCs in Aruba Cloud.`,
+	Long:  `Perform CRUD operations on Network V2 VPCs in Aruba Cloud.`,
 }
 
 var vpcCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a new VPC",
-	Long: `Create a new Virtual Private Cloud (VPC) in the specified region.
+	Long: `Create a new Network V2 Virtual Private Cloud (VPC).
 
-A VPC is the top-level network boundary. Subnets, security groups, and other
-network resources are created within a VPC.`,
-	Example: `  acloud network vpc create --name my-vpc --region IT-BG
-  acloud network vpc create --name prod-vpc --region IT-BG --tags env=prod,team=infra`,
+A VPC is the private IPv4 address space of the project. Subnets and the router
+are created inside it. The name and the address space are immutable: only the
+tags can be updated.`,
+	Example: `  acloud network vpc create --name my-vpc --cidr 10.20.0.0/16
+  acloud network vpc create --name prod-vpc --cidr 10.30.0.0/16 --region ITBG-Bergamo \
+    --subnet-prefix-min 24 --subnet-prefix-max 28 --subnet-prefix-default 24 --tags env=prod`,
 	Args: cobra.NoArgs,
 	RunE: NetworkVPCCreateRun,
 }
@@ -117,7 +102,7 @@ var vpcGetCmd = &cobra.Command{
 
 var vpcUpdateCmd = &cobra.Command{
 	Use:   "update <vpc-id>",
-	Short: "Update a VPC",
+	Short: "Update the tags of a VPC",
 	Args:  cobra.ExactArgs(1),
 	RunE:  NetworkVPCUpdateRun,
 }
@@ -142,11 +127,16 @@ var vpcListCmd = &cobra.Command{
 
 // NetworkVPCCreateArgs holds the typed arguments for creating a VPC.
 type NetworkVPCCreateArgs struct {
-	ProjectID string
-	Name      string
-	Region    aruba.Region
-	Tags      []string
-	Wait      bool
+	ProjectID           string
+	Name                string
+	CIDR                string
+	Region              aruba.Region
+	SubnetPrefixMin     int
+	SubnetPrefixMax     int
+	SubnetPrefixDefault int
+	BillingPeriod       aruba.BillingPeriod
+	Tags                []string
+	Wait                bool
 }
 
 // NetworkVPCGetArgs holds the typed arguments for getting a VPC.
@@ -156,10 +146,10 @@ type NetworkVPCGetArgs struct {
 }
 
 // NetworkVPCUpdateArgs holds the typed arguments for updating a VPC.
+// Only the tags of a Network V2 VPC are modifiable.
 type NetworkVPCUpdateArgs struct {
 	ProjectID   string
 	ID          string
-	Name        string
 	Tags        []string
 	TagsChanged bool
 	Wait        bool
@@ -258,8 +248,25 @@ func (a *NetworkVPCCreateArgs) ParseFromCobraCommand(cmd *cobra.Command) error {
 	if a.Name, err = cmd.Flags().GetString("name"); err != nil {
 		errs = append(errs, err)
 	}
+	if a.CIDR, err = cmd.Flags().GetString("cidr"); err != nil {
+		errs = append(errs, err)
+	}
 	if s, err := cmd.Flags().GetString("region"); err == nil {
 		a.Region = aruba.Region(s)
+	} else {
+		errs = append(errs, err)
+	}
+	if a.SubnetPrefixMin, err = cmd.Flags().GetInt("subnet-prefix-min"); err != nil {
+		errs = append(errs, err)
+	}
+	if a.SubnetPrefixMax, err = cmd.Flags().GetInt("subnet-prefix-max"); err != nil {
+		errs = append(errs, err)
+	}
+	if a.SubnetPrefixDefault, err = cmd.Flags().GetInt("subnet-prefix-default"); err != nil {
+		errs = append(errs, err)
+	}
+	if s, err := cmd.Flags().GetString("billing-period"); err == nil {
+		a.BillingPeriod = aruba.BillingPeriod(s)
 	} else {
 		errs = append(errs, err)
 	}
@@ -275,17 +282,14 @@ func (a *NetworkVPCCreateArgs) ParseFromCobraCommand(cmd *cobra.Command) error {
 
 // ParseFromCobraCommand reads Cobra flags and positional args into the get args struct.
 func (a *NetworkVPCGetArgs) ParseFromCobraCommand(cmd *cobra.Command, cobraArgs []string) error {
-	var errs []error
 	var err error
-
 	if a.ProjectID, err = GetProjectID(cmd); err != nil {
-		errs = append(errs, err)
+		return err
 	}
 	if len(cobraArgs) > 0 {
 		a.ID = cobraArgs[0]
 	}
-
-	return errors.Join(errs...)
+	return nil
 }
 
 // ParseFromCobraCommand reads Cobra flags and positional args into the update args struct.
@@ -298,9 +302,6 @@ func (a *NetworkVPCUpdateArgs) ParseFromCobraCommand(cmd *cobra.Command, cobraAr
 	}
 	if len(cobraArgs) > 0 {
 		a.ID = cobraArgs[0]
-	}
-	if a.Name, err = cmd.Flags().GetString("name"); err != nil {
-		errs = append(errs, err)
 	}
 	if a.Tags, err = cmd.Flags().GetStringSlice("tags"); err != nil {
 		errs = append(errs, err)
@@ -336,15 +337,12 @@ func (a *NetworkVPCDeleteArgs) ParseFromCobraCommand(cmd *cobra.Command, cobraAr
 
 // ParseFromCobraCommand reads Cobra flags into the list args struct.
 func (a *NetworkVPCListArgs) ParseFromCobraCommand(cmd *cobra.Command) error {
-	var errs []error
 	var err error
-
 	if a.ProjectID, err = GetProjectID(cmd); err != nil {
-		errs = append(errs, err)
+		return err
 	}
 	a.CallOpts = listOpts(cmd)
-
-	return errors.Join(errs...)
+	return nil
 }
 
 // =============================================================================
@@ -355,14 +353,34 @@ func (a *NetworkVPCListArgs) ParseFromCobraCommand(cmd *cobra.Command) error {
 func (a *NetworkVPCCreateArgs) Validate() error {
 	var errs []error
 
-	if len(a.Name) < 3 {
-		errs = append(errs, errors.New("--name must be at least 3 characters"))
+	if err := validateNetworkV2Name(a.Name); err != nil {
+		errs = append(errs, err)
 	}
-	if len(a.Name) > 64 {
-		errs = append(errs, errors.New("--name must be at most 64 characters"))
+	if a.CIDR == "" {
+		errs = append(errs, errors.New("--cidr is required"))
 	}
-	if !slices.Contains(validRegions, a.Region) {
-		errs = append(errs, fmt.Errorf("--region %q: must be one of %v", a.Region, validRegions))
+	if err := validateNetworkV2Region(a.Region); err != nil {
+		errs = append(errs, err)
+	}
+	if err := validateNetworkV2BillingPeriod(a.BillingPeriod); err != nil {
+		errs = append(errs, err)
+	}
+	set := 0
+	for _, v := range []int{a.SubnetPrefixMin, a.SubnetPrefixMax, a.SubnetPrefixDefault} {
+		if v < 0 || v > 32 {
+			errs = append(errs, errors.New("subnet prefix lengths must be between 1 and 32"))
+			break
+		}
+		if v > 0 {
+			set++
+		}
+	}
+	switch {
+	case set != 0 && set != 3:
+		errs = append(errs, errors.New("--subnet-prefix-min, --subnet-prefix-max and --subnet-prefix-default must be set together"))
+	case set == 3 && (a.SubnetPrefixMin > a.SubnetPrefixMax ||
+		a.SubnetPrefixDefault < a.SubnetPrefixMin || a.SubnetPrefixDefault > a.SubnetPrefixMax):
+		errs = append(errs, errors.New("subnet prefix lengths must satisfy min <= default <= max"))
 	}
 
 	return errors.Join(errs...)
@@ -382,8 +400,8 @@ func (a *NetworkVPCUpdateArgs) Validate() error {
 	if a.ID == "" {
 		errs = append(errs, errors.New("VPC ID is required"))
 	}
-	if a.Name == "" && !a.TagsChanged {
-		errs = append(errs, errors.New("at least one of --name or --tags must be provided"))
+	if !a.TagsChanged {
+		errs = append(errs, errors.New("--tags is required (the name and the address space of a VPC are immutable)"))
 	}
 	return errors.Join(errs...)
 }
@@ -410,60 +428,46 @@ func (a *NetworkVPCListArgs) Validate() error {
 
 // NetworkVPCCreate creates a VPC using the provided args and client.
 func NetworkVPCCreate(ctx context.Context, client aruba.Client, args NetworkVPCCreateArgs) error {
-	vpc := aruba.NewVPC().
-		InProject(aruba.URI("/projects/" + args.ProjectID)).
+	vpc := aruba.NewVPCV2().
+		InProject(projectRef(args.ProjectID)).
 		Named(args.Name).
-		InRegion(args.Region).
+		WithCIDR(args.CIDR).
+		BilledBy(args.BillingPeriod).
 		RetaggedAs(args.Tags...)
+	if args.Region != "" {
+		vpc.InRegion(args.Region)
+	}
+	if args.SubnetPrefixMin > 0 {
+		vpc.WithSubnetPrefixLength(args.SubnetPrefixMin, args.SubnetPrefixMax, args.SubnetPrefixDefault)
+	}
 
-	created, err := client.FromNetwork().VPCs().Create(ctx, vpc)
+	created, err := client.FromNetworkV2().VPCs().Create(ctx, vpc)
 	if err != nil {
 		return fmt.Errorf("creating VPC: %w", apiErrFromV2(err))
 	}
 
-	if created != nil && created.Raw() != nil {
-		raw := created.Raw()
-		fmt.Printf("\n%s\n", msgCreated("VPC", args.Name))
-		id := ""
-		if raw.Metadata.ID != nil {
-			id = *raw.Metadata.ID
-			fmt.Printf("ID:      %s\n", id)
-		}
-		if raw.Metadata.Name != nil {
-			fmt.Printf("Name:    %s\n", *raw.Metadata.Name)
-		}
-		fmt.Printf("Default: %t\n", raw.Properties.Default)
-		if len(raw.Metadata.Tags) > 0 {
-			fmt.Printf("Tags:    %v\n", raw.Metadata.Tags)
-		}
-		if args.Wait && id != "" {
-			getter := func(ctx context.Context) (string, error) {
-				res, err := client.FromNetwork().VPCs().Get(ctx, aruba.VPCRef(args.ProjectID, id))
-				if err != nil {
-					return "", apiErrFromV2(err)
-				}
-				if res == nil || res.Raw() == nil || res.Raw().Status.State == nil {
-					return "", nil
-				}
-				return string(*res.Raw().Status.State), nil
-			}
-			if err := WaitUntilActive(ctx, getter, "VPC", args.Name); err != nil {
-				return err
-			}
-		}
-	} else {
+	if created == nil || created.Raw() == nil {
 		fmt.Println(msgCreatedAsync("VPC", args.Name))
+		return nil
+	}
+	fmt.Printf("\n%s\n", msgCreated("VPC", args.Name))
+	printNetworkV2Summary(created)
+	fmt.Printf("CIDR:    %s\n", created.CIDR())
+	if args.Wait && created.ID() != "" {
+		ref := vpcRef(args.ProjectID, created.ID())
+		return waitNetworkV2(ctx, func(ctx context.Context) (*aruba.VPCV2, error) {
+			return client.FromNetworkV2().VPCs().Get(ctx, ref)
+		}, "VPC", args.Name)
 	}
 	return nil
 }
 
 // NetworkVPCGet retrieves and displays a VPC's details.
 func NetworkVPCGet(ctx context.Context, client aruba.Client, args NetworkVPCGetArgs) error {
-	vpc, err := client.FromNetwork().VPCs().Get(ctx, aruba.VPCRef(args.ProjectID, args.ID))
+	vpc, err := client.FromNetworkV2().VPCs().Get(ctx, vpcRef(args.ProjectID, args.ID))
 	if err != nil {
 		return fmt.Errorf("getting VPC details: %w", apiErrFromV2(err))
 	}
-
 	if vpc == nil || vpc.Raw() == nil {
 		fmt.Println("VPC not found or no data returned.")
 		return nil
@@ -473,103 +477,56 @@ func NetworkVPCGet(ctx context.Context, client aruba.Client, args NetworkVPCGetA
 		PrintOutput(vpc, nil, nil)
 		return nil
 	}
-	raw := vpc.Raw()
 	view := vpcGetView{
-		Default:         fmt.Sprintf("%t", raw.Properties.Default),
-		LinkedResources: fmt.Sprintf("%d", len(raw.Properties.LinkedResources)),
-		Tags:            "[]",
+		networkV2View:   newNetworkV2View(vpc),
+		CIDR:            vpc.CIDR(),
+		BillingPeriod:   string(vpc.BillingPeriod()),
+		Router:          vpc.RouterURI(),
+		LinkedResources: fmt.Sprintf("%d", len(vpc.LinkedResources())),
 	}
-	if raw.Metadata.ID != nil {
-		view.ID = *raw.Metadata.ID
-	}
-	if raw.Metadata.URI != nil {
-		view.URI = *raw.Metadata.URI
-	}
-	if raw.Metadata.Name != nil {
-		view.Name = *raw.Metadata.Name
-	}
-	if raw.Metadata.LocationResponse != nil {
-		view.Region = string(raw.Metadata.LocationResponse.Value)
-	}
-	if raw.Metadata.CreationDate != nil {
-		view.CreatedAt = raw.Metadata.CreationDate.Format(DateLayout)
-	}
-	if raw.Metadata.CreatedBy != nil {
-		view.CreatedBy = *raw.Metadata.CreatedBy
-	}
-	if len(raw.Metadata.Tags) > 0 {
-		view.Tags = fmt.Sprintf("%v", raw.Metadata.Tags)
-	}
-	if raw.Status.State != nil {
-		view.Status = string(*raw.Status.State)
+	if minLen, maxLen, defLen := vpc.SubnetPrefixLength(); minLen+maxLen+defLen > 0 {
+		view.SubnetPrefixLength = fmt.Sprintf("min %d, max %d, default %d", minLen, maxLen, defLen)
 	}
 	return renderGet(vpcGetTmpl, view)
 }
 
-// NetworkVPCUpdate updates a VPC's name and/or tags.
+// NetworkVPCUpdate replaces the tags of a VPC (GET, modify, PUT of the full body).
 func NetworkVPCUpdate(ctx context.Context, client aruba.Client, args NetworkVPCUpdateArgs) error {
-	vpc, err := client.FromNetwork().VPCs().Get(ctx, aruba.VPCRef(args.ProjectID, args.ID))
+	vpc, err := client.FromNetworkV2().VPCs().Get(ctx, vpcRef(args.ProjectID, args.ID))
 	if err != nil {
 		return fmt.Errorf("getting VPC details: %w", apiErrFromV2(err))
 	}
-
 	if vpc == nil || vpc.Raw() == nil {
 		return fmt.Errorf("VPC not found")
 	}
-
-	if vpc.Raw().Status.State != nil && *vpc.Raw().Status.State == StateInCreation {
+	if vpc.State() == StateInCreation {
 		return fmt.Errorf("cannot update VPC while it is in 'InCreation' state. Please wait until the VPC is fully created")
 	}
 
-	if args.Name != "" {
-		vpc.Named(args.Name)
-	}
-	if len(args.Tags) > 0 {
-		vpc.RetaggedAs(args.Tags...)
-	}
+	vpc.RetaggedAs(args.Tags...)
 
-	updated, err := client.FromNetwork().VPCs().Update(ctx, vpc)
+	updated, err := client.FromNetworkV2().VPCs().Update(ctx, vpc)
 	if err != nil {
 		return fmt.Errorf("updating VPC: %w", apiErrFromV2(err))
 	}
-
-	if updated != nil && updated.Raw() != nil {
-		raw := updated.Raw()
-		fmt.Printf("\n%s\n", msgUpdated("VPC", args.ID))
-		if raw.Metadata.ID != nil {
-			fmt.Printf("ID:      %s\n", *raw.Metadata.ID)
-		}
-		if raw.Metadata.Name != nil {
-			fmt.Printf("Name:    %s\n", *raw.Metadata.Name)
-		}
-		if len(raw.Metadata.Tags) > 0 {
-			fmt.Printf("Tags:    %v\n", raw.Metadata.Tags)
-		}
-		if args.Wait && args.ID != "" {
-			getter := func(ctx context.Context) (string, error) {
-				res, err := client.FromNetwork().VPCs().Get(ctx, aruba.VPCRef(args.ProjectID, args.ID))
-				if err != nil {
-					return "", apiErrFromV2(err)
-				}
-				if res == nil || res.Raw() == nil || res.Raw().Status.State == nil {
-					return "", nil
-				}
-				return string(*res.Raw().Status.State), nil
-			}
-			if err := WaitUntilActive(ctx, getter, "VPC", args.ID); err != nil {
-				return err
-			}
-		}
-	} else {
+	if updated == nil || updated.Raw() == nil {
 		fmt.Println(msgUpdatedAsync("VPC", args.ID))
+		return nil
+	}
+	fmt.Printf("\n%s\n", msgUpdated("VPC", args.ID))
+	printNetworkV2Summary(updated)
+	if args.Wait {
+		ref := vpcRef(args.ProjectID, args.ID)
+		return waitNetworkV2(ctx, func(ctx context.Context) (*aruba.VPCV2, error) {
+			return client.FromNetworkV2().VPCs().Get(ctx, ref)
+		}, "VPC", args.ID)
 	}
 	return nil
 }
 
 // NetworkVPCDelete deletes a VPC.
 func NetworkVPCDelete(ctx context.Context, client aruba.Client, args NetworkVPCDeleteArgs) error {
-	err := client.FromNetwork().VPCs().Delete(ctx, aruba.VPCRef(args.ProjectID, args.ID))
-	if err != nil {
+	if err := client.FromNetworkV2().VPCs().Delete(ctx, vpcRef(args.ProjectID, args.ID)); err != nil {
 		return fmt.Errorf("deleting VPC: %w", apiErrFromV2(err))
 	}
 	fmt.Println(msgDeleted("VPC", args.ID))
@@ -578,47 +535,18 @@ func NetworkVPCDelete(ctx context.Context, client aruba.Client, args NetworkVPCD
 
 // NetworkVPCList lists all VPCs in a project.
 func NetworkVPCList(ctx context.Context, client aruba.Client, args NetworkVPCListArgs) error {
-	list, err := client.FromNetwork().VPCs().List(ctx, projectRef(args.ProjectID), args.CallOpts...)
+	list, err := client.FromNetworkV2().VPCs().List(ctx, projectRef(args.ProjectID), args.CallOpts...)
 	if err != nil {
 		return fmt.Errorf("listing VPCs: %w", apiErrFromV2(err))
 	}
-
 	if list == nil || len(list.Items()) == 0 {
 		fmt.Println("No VPCs found")
 		return nil
 	}
-	renderList(list, []ListColumn[*aruba.VPC]{
-		{TableColumn: TableColumn{Header: "NAME", Width: 40}, Value: func(v *aruba.VPC) string {
-			if r := v.Raw(); r != nil && r.Metadata.Name != nil {
-				return *r.Metadata.Name
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "ID", Width: 25}, Value: func(v *aruba.VPC) string {
-			if r := v.Raw(); r != nil && r.Metadata.ID != nil {
-				return *r.Metadata.ID
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "REGION", Width: 18}, Value: func(v *aruba.VPC) string {
-			if r := v.Raw(); r != nil && r.Metadata.LocationResponse != nil {
-				return string(r.Metadata.LocationResponse.Value)
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "SUBNETS", Width: 10}, Value: func(v *aruba.VPC) string {
-			if r := v.Raw(); r != nil {
-				return fmt.Sprintf("%d", len(r.Properties.LinkedResources))
-			}
-			return "0"
-		}},
-		{TableColumn: TableColumn{Header: "STATUS", Width: 15}, Value: func(v *aruba.VPC) string {
-			if r := v.Raw(); r != nil && r.Status.State != nil {
-				return string(*r.Status.State)
-			}
-			return ""
-		}},
-	}, list.Items(), func(v *aruba.VPC) bool { return v.Raw() != nil })
+	renderList(list, networkV2Columns(
+		ListColumn[*aruba.VPCV2]{TableColumn: TableColumn{Header: "CIDR", Width: 18}, Value: func(v *aruba.VPCV2) string { return v.CIDR() }},
+		ListColumn[*aruba.VPCV2]{TableColumn: TableColumn{Header: "REGION", Width: 15}, Value: func(v *aruba.VPCV2) string { return string(v.Region()) }},
+	), list.Items(), func(v *aruba.VPCV2) bool { return v.Raw() != nil })
 	return nil
 }
 
@@ -716,7 +644,7 @@ func NetworkVPCDeleteRun(cmd *cobra.Command, cobraArgs []string) error {
 	defer cancel()
 
 	if args.DryRun {
-		if _, err := client.FromNetwork().VPCs().Get(ctx, aruba.VPCRef(args.ProjectID, args.ID)); err != nil {
+		if _, err := client.FromNetworkV2().VPCs().Get(ctx, vpcRef(args.ProjectID, args.ID)); err != nil {
 			return fmt.Errorf("dry-run: VPC not found or inaccessible: %w", apiErrFromV2(err))
 		}
 		fmt.Println(msgDryRun("VPC", args.ID))

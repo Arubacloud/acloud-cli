@@ -5,7 +5,7 @@ go 1.26.0
 toolchain go1.26.12
 
 require (
-	github.com/Arubacloud/sdk-go v1.3.0
+	github.com/Arubacloud/sdk-go v1.3.1-0.20261228110901-ea7870cb002b
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	golang.org/x/term v0.49.0

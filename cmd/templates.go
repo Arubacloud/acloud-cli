@@ -111,8 +111,9 @@ URI:             {{.URI}}
 Name:            {{.Name}}
 Region:          {{.Region}}
 Address:         {{.Address}}
+Internet Gateway: {{.InternetGateway}}
+Interface:       {{.Interface}}
 Billing Period:  {{.BillingPeriod}}
-Linked Resources: {{.LinkedResources}}
 Creation Date:   {{.CreatedAt}}
 Created By:      {{.CreatedBy}}
 Tags:            {{.Tags}}
@@ -141,6 +142,7 @@ ID:              {{.ID}}
 URI:             {{.URI}}
 Name:            {{.Name}}
 Region:          {{.Region}}
+Stateful:        {{.Stateful}}
 Creation Date:   {{.CreatedAt}}
 Created By:      {{.CreatedBy}}
 Tags:            {{.Tags}}
@@ -155,10 +157,11 @@ URI:             {{.URI}}
 Name:            {{.Name}}
 Region:          {{.Region}}
 Direction:       {{.Direction}}
+IP Version:      {{.IPVersion}}
 Protocol:        {{.Protocol}}
-Port:            {{.Port}}
-Target Kind:     {{.TargetKind}}
-Target Value:    {{.TargetValue}}
+Ports:           {{.Ports}}
+ICMP:            {{.ICMP}}
+Remote:          {{.Remote}}
 Creation Date:   {{.CreatedAt}}
 Created By:      {{.CreatedBy}}
 Tags:            {{.Tags}}
@@ -172,8 +175,18 @@ ID:              {{.ID}}
 URI:             {{.URI}}
 Name:            {{.Name}}
 Region:          {{.Region}}
-Type:            {{.Type}}
 CIDR:            {{.CIDR}}
+Gateway Mode:    {{.GatewayMode}}
+Gateway IP:      {{.GatewayIP}}
+Router:          {{.Router}}
+Router IP:       {{.RouterInterfaceIP}}
+DHCP Ranges:     {{.DHCPRanges}}
+DHCP DNS:        {{.DNSServers}}
+DHCP Routes:     {{.HostRoutes}}
+Creation Date:   {{.CreatedAt}}
+Created By:      {{.CreatedBy}}
+Tags:            {{.Tags}}
+Status:          {{.Status}}
 `
 
 const vpcGetTmpl = `
@@ -183,7 +196,10 @@ ID:              {{.ID}}
 URI:             {{.URI}}
 Name:            {{.Name}}
 Region:          {{.Region}}
-Default:         {{.Default}}
+CIDR:            {{.CIDR}}
+Subnet Prefix:   {{.SubnetPrefixLength}}
+Billing Period:  {{.BillingPeriod}}
+Router:          {{.Router}}
 Linked Resources: {{.LinkedResources}}
 Creation Date:   {{.CreatedAt}}
 Created By:      {{.CreatedBy}}
@@ -195,23 +211,61 @@ const vpcPeeringGetTmpl = `
 VPC Peering Details:
 ====================
 ID:              {{.ID}}
+URI:             {{.URI}}
 Name:            {{.Name}}
-Peer VPC:        {{.PeerVPC}}
 Region:          {{.Region}}
+VPC 1:           {{.VPC1}}
+VPC 2:           {{.VPC2}}
 Creation Date:   {{.CreatedAt}}
 Created By:      {{.CreatedBy}}
 Tags:            {{.Tags}}
 Status:          {{.Status}}
 `
 
-const vpcPeeringRouteGetTmpl = `
-VPC Peering Route Details:
+const routerGetTmpl = `
+Router Details:
+===============
+ID:              {{.ID}}
+URI:             {{.URI}}
+Name:            {{.Name}}
+Region:          {{.Region}}
+Edition:         {{.Edition}}
+Subnets:         {{.Subnets}}
+Internet Gateway: {{.InternetGateway}}
+Creation Date:   {{.CreatedAt}}
+Created By:      {{.CreatedBy}}
+Tags:            {{.Tags}}
+Status:          {{.Status}}
+`
+
+const internetGatewayGetTmpl = `
+Internet Gateway Details:
+=========================
+ID:              {{.ID}}
+URI:             {{.URI}}
+Name:            {{.Name}}
+Region:          {{.Region}}
+External Network: {{.ExternalNetwork}}
+Billing Period:  {{.BillingPeriod}}
+Creation Date:   {{.CreatedAt}}
+Created By:      {{.CreatedBy}}
+Tags:            {{.Tags}}
+Status:          {{.Status}}
+`
+
+const networkInterfaceGetTmpl = `
+Network Interface Details:
 ==========================
 ID:              {{.ID}}
+URI:             {{.URI}}
 Name:            {{.Name}}
-Local Network:    {{.LocalNetwork}}
-Remote Network:   {{.RemoteNetwork}}
-Billing Period:  {{.BillingPeriod}}
+Region:          {{.Region}}
+Subnet:          {{.Subnet}}
+Private IP:      {{.PrivateIP}}
+Port Security:   {{.PortSecurity}}
+Security Groups: {{.SecurityGroups}}
+Creation Date:   {{.CreatedAt}}
+Created By:      {{.CreatedBy}}
 Tags:            {{.Tags}}
 Status:          {{.Status}}
 `

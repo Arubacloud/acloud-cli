@@ -260,7 +260,7 @@ By default, `create` and `update` commands return as soon as the API accepts the
 
 ```bash
 # Block until the VPC is Active
-acloud network vpc create --name "prod-vpc" --region "IT-BG" --wait
+acloud network vpc create --name "prod-vpc" --cidr "10.0.0.0/16" --wait
 
 # Block until the DBaaS is Active; extend the timeout to 10 minutes
 acloud --timeout 10m database dbaas create --name "prod-db" --region "IT-BG" \

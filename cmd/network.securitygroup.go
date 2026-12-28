@@ -9,13 +9,15 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// securityGroupRef is shared with securityrule.go; uses hyphenated path segment (/security-groups/) to match SDK ID parser.
 type securityGroupGetView struct {
-	ID, URI, Name, Region, CreatedAt, CreatedBy, Tags, Status string
+	networkV2View
+	Stateful string
 }
 
-func securityGroupRef(projectID, vpcID, sgID string) aruba.Ref {
-	return aruba.URI("/projects/" + projectID + "/providers/Aruba.Network/vpcs/" + vpcID + "/security-groups/" + sgID)
+// securityGroupRef returns the Ref of a Network V2 Security Group. V2 Security
+// Groups belong to the project, not to a VPC.
+func securityGroupRef(projectID, sgID string) aruba.Ref {
+	return aruba.URI(networkV2Path(projectID, "securityGroups", sgID))
 }
 
 func init() {
@@ -30,15 +32,14 @@ func init() {
 	// SecurityGroup flags
 	securitygroupCreateCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 	securitygroupCreateCmd.Flags().String("name", "", "Security group name (required)")
-	securitygroupCreateCmd.Flags().String("region", "", "Region code (required)")
+	securitygroupCreateCmd.Flags().String("region", "", "Region code (e.g., ITBG-Bergamo)")
 	securitygroupCreateCmd.Flags().StringSlice("tags", []string{}, "Tags (comma-separated)")
 	securitygroupCreateCmd.Flags().Bool("wait", false, "Wait until the resource becomes Active (use --timeout to control the deadline)")
 	securitygroupCreateCmd.MarkFlagRequired("name")
-	securitygroupCreateCmd.MarkFlagRequired("region")
 	securitygroupGetCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 	securitygroupUpdateCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 	securitygroupUpdateCmd.Flags().String("name", "", "New name for the security group")
-	securitygroupUpdateCmd.Flags().StringSlice("tags", []string{}, "New tags (comma-separated)")
+	securitygroupUpdateCmd.Flags().StringSlice("tags", []string{}, "New tags (comma-separated, replaces the current tags)")
 	securitygroupUpdateCmd.Flags().Bool("wait", false, "Wait until the resource becomes Active (use --timeout to control the deadline)")
 	securitygroupDeleteCmd.Flags().String("project-id", "", "Project ID (uses context if not specified)")
 	securitygroupDeleteCmd.Flags().BoolP("yes", "y", false, "Skip confirmation prompt")
@@ -47,110 +48,68 @@ func init() {
 	securitygroupListCmd.Flags().Int32("limit", 0, "Maximum number of results to return (0 = no limit)")
 	securitygroupListCmd.Flags().Int32("offset", 0, "Number of results to skip")
 
-	securitygroupCreateCmd.ValidArgsFunction = completeSecurityGroupCreate
-	securitygroupListCmd.ValidArgsFunction = completeSecurityGroupID
 	securitygroupGetCmd.ValidArgsFunction = completeSecurityGroupID
 	securitygroupUpdateCmd.ValidArgsFunction = completeSecurityGroupID
 	securitygroupDeleteCmd.ValidArgsFunction = completeSecurityGroupID
 }
 
-func completeSecurityGroupCreate(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	if len(args) == 0 {
-		return completeVPCID(cmd, args, toComplete)
-	}
-	return nil, cobra.ShellCompDirectiveNoFileComp
-}
-
 func completeSecurityGroupID(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	if len(args) == 0 {
-		return completeVPCID(cmd, args, toComplete)
-	}
-	if len(args) > 1 {
+	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-
-	vpcID := args[0]
 	projectID, err := GetProjectID(cmd)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-
-	key := cacheKey("security-group", projectID, vpcID)
-	if cached, _ := completionCacheGet(key); cached != nil {
-		return filterCompletions(cached, toComplete), cobra.ShellCompDirectiveNoFileComp
-	}
-
-	client, err := GetArubaClient()
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	ctx := context.Background()
-	list, err := client.FromNetwork().SecurityGroups().List(ctx, aruba.VPCRef(projectID, vpcID))
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	var completions []string
-	if list != nil {
-		for _, sg := range list.Items() {
-			id := sg.ID()
-			if id != "" {
-				completions = append(completions, fmt.Sprintf("%s\t%s", id, sg.Name()))
-			}
-		}
-	}
-
-	completionCachePut(key, completions)
-	return filterCompletions(completions, toComplete), cobra.ShellCompDirectiveNoFileComp
+	return completeNetworkV2IDs(cacheKey("securitygroup2", projectID), toComplete, func(ctx context.Context, c aruba.Client) ([]*aruba.SecurityGroupV2, error) {
+		return listItems(c.FromNetworkV2().SecurityGroups().List(ctx, projectRef(projectID)))
+	})
 }
-
-// SecurityGroup subcommands
 
 var securitygroupCmd = &cobra.Command{
 	Use:   "securitygroup",
 	Short: "Manage security groups",
-	Long:  `Perform CRUD operations on security groups in Aruba Cloud.`,
+	Long:  `Perform CRUD operations on Network V2 security groups in Aruba Cloud. Security groups belong to the project, not to a VPC.`,
 }
 
 var securitygroupCreateCmd = &cobra.Command{
-	Use:   "create [vpc-id]",
+	Use:   "create",
 	Short: "Create a new security group",
-	Long: `Create a new security group inside the specified VPC.
+	Long: `Create a new Network V2 security group in the project.
 
-Security groups act as virtual firewalls. Add rules with 'acloud network securityrule create'
-after the group is created.`,
-	Example: `  acloud network securitygroup create <vpc-id> --name web-sg --region IT-BG
-  acloud network securitygroup create <vpc-id> --name db-sg --region IT-BG --tags tier=db`,
-	Args: cobra.ExactArgs(1),
+Security groups are project-level (not tied to a VPC) and are attached to
+Network Interfaces. Rules are managed with 'acloud network securityrule'.`,
+	Example: `  acloud network securitygroup create --name my-sg
+  acloud network securitygroup create --name web-sg --tags env=prod,tier=web`,
+	Args: cobra.NoArgs,
 	RunE: NetworkSecurityGroupCreateRun,
 }
 
 var securitygroupGetCmd = &cobra.Command{
-	Use:   "get [vpc-id] [securitygroup-id]",
+	Use:   "get <securitygroup-id>",
 	Short: "Get security group details",
-	Args:  cobra.ExactArgs(2),
+	Args:  cobra.ExactArgs(1),
 	RunE:  NetworkSecurityGroupGetRun,
 }
 
 var securitygroupListCmd = &cobra.Command{
-	Use:   "list [vpc-id]",
-	Short: "List security groups for a VPC",
-	Args:  cobra.ExactArgs(1),
+	Use:   "list",
+	Short: "List all security groups",
+	Args:  cobra.NoArgs,
 	RunE:  NetworkSecurityGroupListRun,
 }
 
 var securitygroupUpdateCmd = &cobra.Command{
-	Use:   "update [vpc-id] [securitygroup-id]",
+	Use:   "update <securitygroup-id>",
 	Short: "Update a security group",
-	Args:  cobra.ExactArgs(2),
+	Args:  cobra.ExactArgs(1),
 	RunE:  NetworkSecurityGroupUpdateRun,
 }
 
 var securitygroupDeleteCmd = &cobra.Command{
-	Use:   "delete [vpc-id] [securitygroup-id]",
+	Use:   "delete <securitygroup-id>",
 	Short: "Delete a security group",
-	Args:  cobra.ExactArgs(2),
+	Args:  cobra.ExactArgs(1),
 	RunE:  NetworkSecurityGroupDeleteRun,
 }
 
@@ -161,8 +120,8 @@ var securitygroupDeleteCmd = &cobra.Command{
 // NetworkSecurityGroupCreateArgs holds the typed arguments for creating a security group.
 type NetworkSecurityGroupCreateArgs struct {
 	ProjectID string
-	VPCID     string
 	Name      string
+	Region    aruba.Region
 	Tags      []string
 	Wait      bool
 }
@@ -170,14 +129,12 @@ type NetworkSecurityGroupCreateArgs struct {
 // NetworkSecurityGroupGetArgs holds the typed arguments for getting a security group.
 type NetworkSecurityGroupGetArgs struct {
 	ProjectID string
-	VPCID     string
 	SGID      string
 }
 
 // NetworkSecurityGroupUpdateArgs holds the typed arguments for updating a security group.
 type NetworkSecurityGroupUpdateArgs struct {
 	ProjectID   string
-	VPCID       string
 	SGID        string
 	Name        string
 	Tags        []string
@@ -188,7 +145,6 @@ type NetworkSecurityGroupUpdateArgs struct {
 // NetworkSecurityGroupDeleteArgs holds the typed arguments for deleting a security group.
 type NetworkSecurityGroupDeleteArgs struct {
 	ProjectID   string
-	VPCID       string
 	SGID        string
 	DryRun      bool
 	SkipConfirm bool
@@ -197,7 +153,6 @@ type NetworkSecurityGroupDeleteArgs struct {
 // NetworkSecurityGroupListArgs holds the typed arguments for listing security groups.
 type NetworkSecurityGroupListArgs struct {
 	ProjectID string
-	VPCID     string
 	CallOpts  []aruba.CallOption
 }
 
@@ -206,9 +161,9 @@ type NetworkSecurityGroupListArgs struct {
 // =============================================================================
 
 // NewNetworkSecurityGroupCreateArgsFromCobraCommand parses and validates args for create.
-func NewNetworkSecurityGroupCreateArgsFromCobraCommand(cmd *cobra.Command, cobraArgs []string) (*NetworkSecurityGroupCreateArgs, error) {
+func NewNetworkSecurityGroupCreateArgsFromCobraCommand(cmd *cobra.Command) (*NetworkSecurityGroupCreateArgs, error) {
 	args := &NetworkSecurityGroupCreateArgs{}
-	if err := args.ParseFromCobraCommand(cmd, cobraArgs); err != nil {
+	if err := args.ParseFromCobraCommand(cmd); err != nil {
 		return nil, fmt.Errorf("%w: [%w]", ErrParsingFailed, err)
 	}
 	if err := args.Validate(); err != nil {
@@ -254,9 +209,9 @@ func NewNetworkSecurityGroupDeleteArgsFromCobraCommand(cmd *cobra.Command, cobra
 }
 
 // NewNetworkSecurityGroupListArgsFromCobraCommand parses and validates args for list.
-func NewNetworkSecurityGroupListArgsFromCobraCommand(cmd *cobra.Command, cobraArgs []string) (*NetworkSecurityGroupListArgs, error) {
+func NewNetworkSecurityGroupListArgsFromCobraCommand(cmd *cobra.Command) (*NetworkSecurityGroupListArgs, error) {
 	args := &NetworkSecurityGroupListArgs{}
-	if err := args.ParseFromCobraCommand(cmd, cobraArgs); err != nil {
+	if err := args.ParseFromCobraCommand(cmd); err != nil {
 		return nil, fmt.Errorf("%w: [%w]", ErrParsingFailed, err)
 	}
 	if err := args.Validate(); err != nil {
@@ -269,18 +224,20 @@ func NewNetworkSecurityGroupListArgsFromCobraCommand(cmd *cobra.Command, cobraAr
 // ParseFromCobraCommand methods
 // =============================================================================
 
-// ParseFromCobraCommand reads Cobra flags and positional args into the create args struct.
-func (a *NetworkSecurityGroupCreateArgs) ParseFromCobraCommand(cmd *cobra.Command, cobraArgs []string) error {
+// ParseFromCobraCommand reads Cobra flags into the create args struct.
+func (a *NetworkSecurityGroupCreateArgs) ParseFromCobraCommand(cmd *cobra.Command) error {
 	var errs []error
 	var err error
 
 	if a.ProjectID, err = GetProjectID(cmd); err != nil {
 		errs = append(errs, err)
 	}
-	if len(cobraArgs) > 0 {
-		a.VPCID = cobraArgs[0]
-	}
 	if a.Name, err = cmd.Flags().GetString("name"); err != nil {
+		errs = append(errs, err)
+	}
+	if s, err := cmd.Flags().GetString("region"); err == nil {
+		a.Region = aruba.Region(s)
+	} else {
 		errs = append(errs, err)
 	}
 	if a.Tags, err = cmd.Flags().GetStringSlice("tags"); err != nil {
@@ -295,20 +252,14 @@ func (a *NetworkSecurityGroupCreateArgs) ParseFromCobraCommand(cmd *cobra.Comman
 
 // ParseFromCobraCommand reads Cobra flags and positional args into the get args struct.
 func (a *NetworkSecurityGroupGetArgs) ParseFromCobraCommand(cmd *cobra.Command, cobraArgs []string) error {
-	var errs []error
 	var err error
-
 	if a.ProjectID, err = GetProjectID(cmd); err != nil {
-		errs = append(errs, err)
+		return err
 	}
 	if len(cobraArgs) > 0 {
-		a.VPCID = cobraArgs[0]
+		a.SGID = cobraArgs[0]
 	}
-	if len(cobraArgs) > 1 {
-		a.SGID = cobraArgs[1]
-	}
-
-	return errors.Join(errs...)
+	return nil
 }
 
 // ParseFromCobraCommand reads Cobra flags and positional args into the update args struct.
@@ -320,10 +271,7 @@ func (a *NetworkSecurityGroupUpdateArgs) ParseFromCobraCommand(cmd *cobra.Comman
 		errs = append(errs, err)
 	}
 	if len(cobraArgs) > 0 {
-		a.VPCID = cobraArgs[0]
-	}
-	if len(cobraArgs) > 1 {
-		a.SGID = cobraArgs[1]
+		a.SGID = cobraArgs[0]
 	}
 	if a.Name, err = cmd.Flags().GetString("name"); err != nil {
 		errs = append(errs, err)
@@ -348,10 +296,7 @@ func (a *NetworkSecurityGroupDeleteArgs) ParseFromCobraCommand(cmd *cobra.Comman
 		errs = append(errs, err)
 	}
 	if len(cobraArgs) > 0 {
-		a.VPCID = cobraArgs[0]
-	}
-	if len(cobraArgs) > 1 {
-		a.SGID = cobraArgs[1]
+		a.SGID = cobraArgs[0]
 	}
 	if a.DryRun, err = cmd.Flags().GetBool("dry-run"); err != nil {
 		errs = append(errs, err)
@@ -363,154 +308,112 @@ func (a *NetworkSecurityGroupDeleteArgs) ParseFromCobraCommand(cmd *cobra.Comman
 	return errors.Join(errs...)
 }
 
-// ParseFromCobraCommand reads Cobra flags and positional args into the list args struct.
-func (a *NetworkSecurityGroupListArgs) ParseFromCobraCommand(cmd *cobra.Command, cobraArgs []string) error {
-	var errs []error
+// ParseFromCobraCommand reads Cobra flags into the list args struct.
+func (a *NetworkSecurityGroupListArgs) ParseFromCobraCommand(cmd *cobra.Command) error {
 	var err error
-
 	if a.ProjectID, err = GetProjectID(cmd); err != nil {
-		errs = append(errs, err)
-	}
-	if len(cobraArgs) > 0 {
-		a.VPCID = cobraArgs[0]
+		return err
 	}
 	a.CallOpts = listOpts(cmd)
-
-	return errors.Join(errs...)
+	return nil
 }
 
 // =============================================================================
 // Validate methods
 // =============================================================================
 
-// Validate checks that create args are valid.
+// Validate checks the create args for correctness.
 func (a *NetworkSecurityGroupCreateArgs) Validate() error {
 	var errs []error
-	if len(a.Name) < 3 {
-		errs = append(errs, errors.New("--name must be at least 3 characters"))
+	if err := validateNetworkV2Name(a.Name); err != nil {
+		errs = append(errs, err)
 	}
-	if len(a.Name) > 64 {
-		errs = append(errs, errors.New("--name must be at most 64 characters"))
-	}
-	if a.VPCID == "" {
-		errs = append(errs, errors.New("vpc-id argument is required"))
+	if err := validateNetworkV2Region(a.Region); err != nil {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
 
-// Validate checks that get args are valid.
+// Validate checks the get args for correctness.
 func (a *NetworkSecurityGroupGetArgs) Validate() error {
-	var errs []error
-	if a.VPCID == "" {
-		errs = append(errs, errors.New("vpc-id argument is required"))
-	}
 	if a.SGID == "" {
-		errs = append(errs, errors.New("securitygroup-id argument is required"))
+		return errors.New("securitygroup-id argument is required")
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
-// Validate checks that update args are valid.
+// Validate checks the update args for correctness.
 func (a *NetworkSecurityGroupUpdateArgs) Validate() error {
 	var errs []error
-	if a.VPCID == "" {
-		errs = append(errs, errors.New("vpc-id argument is required"))
-	}
 	if a.SGID == "" {
 		errs = append(errs, errors.New("securitygroup-id argument is required"))
 	}
 	if a.Name == "" && !a.TagsChanged {
 		errs = append(errs, errors.New("at least one of --name or --tags must be provided"))
 	}
+	if a.Name != "" {
+		if err := validateNetworkV2Name(a.Name); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	return errors.Join(errs...)
 }
 
-// Validate checks that delete args are valid.
+// Validate checks the delete args for correctness.
 func (a *NetworkSecurityGroupDeleteArgs) Validate() error {
-	var errs []error
-	if a.VPCID == "" {
-		errs = append(errs, errors.New("vpc-id argument is required"))
-	}
 	if a.SGID == "" {
-		errs = append(errs, errors.New("securitygroup-id argument is required"))
+		return errors.New("securitygroup-id argument is required")
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
-// Validate checks that list args are valid.
+// Validate checks the list args for correctness.
 func (a *NetworkSecurityGroupListArgs) Validate() error {
-	var errs []error
-	if a.VPCID == "" {
-		errs = append(errs, errors.New("vpc-id argument is required"))
+	if a.ProjectID == "" {
+		return errors.New("project ID is required")
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
 // =============================================================================
 // Operation functions
 // =============================================================================
 
-// NetworkSecurityGroupCreate creates a new security group.
+// NetworkSecurityGroupCreate creates a security group using the provided args and client.
 func NetworkSecurityGroupCreate(ctx context.Context, client aruba.Client, args NetworkSecurityGroupCreateArgs) error {
-	sg := aruba.NewSecurityGroup().
-		InVPC(aruba.VPCRef(args.ProjectID, args.VPCID)).
+	sg := aruba.NewSecurityGroupV2().
+		InProject(projectRef(args.ProjectID)).
 		Named(args.Name).
 		RetaggedAs(args.Tags...)
+	if args.Region != "" {
+		sg.InRegion(args.Region)
+	}
 
-	resp, err := client.FromNetwork().SecurityGroups().Create(ctx, sg)
+	created, err := client.FromNetworkV2().SecurityGroups().Create(ctx, sg)
 	if err != nil {
 		return fmt.Errorf("creating security group: %w", apiErrFromV2(err))
 	}
-
-	if resp != nil && resp.Raw() != nil {
-		raw := resp.Raw()
-		headers := []TableColumn{
-			{Header: "NAME", Width: 30},
-			{Header: "ID", Width: 26},
-			{Header: "REGION", Width: 18},
-			{Header: "STATUS", Width: 15},
-		}
-		region := ""
-		if raw.Metadata.LocationResponse != nil {
-			region = string(raw.Metadata.LocationResponse.Value)
-		}
-		id := ""
-		if raw.Metadata.ID != nil {
-			id = *raw.Metadata.ID
-		}
-		status := ""
-		if raw.Status.State != nil {
-			status = string(*raw.Status.State)
-		}
-		PrintOutput(resp, headers, [][]string{{args.Name, id, region, status}})
-		if args.Wait && id != "" {
-			getter := func(ctx context.Context) (string, error) {
-				res, err := client.FromNetwork().SecurityGroups().Get(ctx, aruba.SecurityGroupRef(args.ProjectID, args.VPCID, id))
-				if err != nil {
-					return "", apiErrFromV2(err)
-				}
-				if res == nil || res.Raw() == nil || res.Raw().Status.State == nil {
-					return "", nil
-				}
-				return string(*res.Raw().Status.State), nil
-			}
-			if err := WaitUntilActive(ctx, getter, "Security group", args.Name); err != nil {
-				return err
-			}
-		}
-	} else {
+	if created == nil || created.Raw() == nil {
 		fmt.Println(msgCreatedAsync("Security group", args.Name))
+		return nil
+	}
+	fmt.Printf("\n%s\n", msgCreated("Security group", args.Name))
+	printNetworkV2Summary(created)
+	if args.Wait && created.ID() != "" {
+		ref := securityGroupRef(args.ProjectID, created.ID())
+		return waitNetworkV2(ctx, func(ctx context.Context) (*aruba.SecurityGroupV2, error) {
+			return client.FromNetworkV2().SecurityGroups().Get(ctx, ref)
+		}, "Security group", args.Name)
 	}
 	return nil
 }
 
-// NetworkSecurityGroupGet retrieves a security group by ID.
+// NetworkSecurityGroupGet retrieves and displays a security group's details.
 func NetworkSecurityGroupGet(ctx context.Context, client aruba.Client, args NetworkSecurityGroupGetArgs) error {
-	sg, err := client.FromNetwork().SecurityGroups().Get(ctx, aruba.SecurityGroupRef(args.ProjectID, args.VPCID, args.SGID))
+	sg, err := client.FromNetworkV2().SecurityGroups().Get(ctx, securityGroupRef(args.ProjectID, args.SGID))
 	if err != nil {
-		return fmt.Errorf("getting security group: %w", apiErrFromV2(err))
+		return fmt.Errorf("getting security group details: %w", apiErrFromV2(err))
 	}
-
 	if sg == nil || sg.Raw() == nil {
 		fmt.Println("Security group not found or no data returned.")
 		return nil
@@ -520,46 +423,25 @@ func NetworkSecurityGroupGet(ctx context.Context, client aruba.Client, args Netw
 		PrintOutput(sg, nil, nil)
 		return nil
 	}
-	raw := sg.Raw()
-	view := securityGroupGetView{Tags: "[]"}
-	if raw.Metadata.ID != nil {
-		view.ID = *raw.Metadata.ID
-	}
-	if raw.Metadata.URI != nil {
-		view.URI = *raw.Metadata.URI
-	}
-	if raw.Metadata.Name != nil {
-		view.Name = *raw.Metadata.Name
-	}
-	if raw.Metadata.LocationResponse != nil {
-		view.Region = string(raw.Metadata.LocationResponse.Value)
-	}
-	if raw.Metadata.CreationDate != nil {
-		view.CreatedAt = raw.Metadata.CreationDate.Format(DateLayout)
-	}
-	if raw.Metadata.CreatedBy != nil {
-		view.CreatedBy = *raw.Metadata.CreatedBy
-	}
-	if len(raw.Metadata.Tags) > 0 {
-		view.Tags = fmt.Sprintf("%v", raw.Metadata.Tags)
-	}
-	if raw.Status.State != nil {
-		view.Status = string(*raw.Status.State)
-	}
-	return renderGet(securityGroupGetTmpl, view)
+	return renderGet(securityGroupGetTmpl, securityGroupGetView{
+		networkV2View: newNetworkV2View(sg),
+		Stateful:      fmt.Sprintf("%t", sg.IsStateful()),
+	})
 }
 
-// NetworkSecurityGroupUpdate updates an existing security group.
+// NetworkSecurityGroupUpdate updates the name and/or tags of a security group (GET, modify, PUT).
 func NetworkSecurityGroupUpdate(ctx context.Context, client aruba.Client, args NetworkSecurityGroupUpdateArgs) error {
-	sg, err := client.FromNetwork().SecurityGroups().Get(ctx, aruba.SecurityGroupRef(args.ProjectID, args.VPCID, args.SGID))
-	if err != nil || sg == nil || sg.Raw() == nil {
-		return fmt.Errorf("fetching current security group: %w", apiErrFromV2(err))
+	ref := securityGroupRef(args.ProjectID, args.SGID)
+	sg, err := client.FromNetworkV2().SecurityGroups().Get(ctx, ref)
+	if err != nil {
+		return fmt.Errorf("getting security group details: %w", apiErrFromV2(err))
 	}
-
-	if sg.Raw().Status.State != nil && *sg.Raw().Status.State == StateInCreation {
+	if sg == nil || sg.Raw() == nil {
+		return fmt.Errorf("security group not found")
+	}
+	if sg.State() == StateInCreation {
 		return fmt.Errorf("cannot update security group while it is in 'InCreation' state. Please wait until the security group is fully created")
 	}
-
 	if args.Name != "" {
 		sg.Named(args.Name)
 	}
@@ -567,114 +449,46 @@ func NetworkSecurityGroupUpdate(ctx context.Context, client aruba.Client, args N
 		sg.RetaggedAs(args.Tags...)
 	}
 
-	updated, err := client.FromNetwork().SecurityGroups().Update(ctx, sg)
+	updated, err := client.FromNetworkV2().SecurityGroups().Update(ctx, sg)
 	if err != nil {
 		return fmt.Errorf("updating security group: %w", apiErrFromV2(err))
 	}
-
-	if updated != nil && updated.Raw() != nil {
-		raw := updated.Raw()
-		headers := []TableColumn{
-			{Header: "NAME", Width: 30},
-			{Header: "ID", Width: 26},
-			{Header: "REGION", Width: 18},
-			{Header: "STATUS", Width: 15},
-		}
-		updateRegion := ""
-		if raw.Metadata.LocationResponse != nil {
-			updateRegion = string(raw.Metadata.LocationResponse.Value)
-		}
-		id := ""
-		if raw.Metadata.ID != nil {
-			id = *raw.Metadata.ID
-		}
-		nameVal := ""
-		if raw.Metadata.Name != nil {
-			nameVal = *raw.Metadata.Name
-		}
-		status := ""
-		if raw.Status.State != nil {
-			status = string(*raw.Status.State)
-		}
-		PrintOutput(updated, headers, [][]string{{nameVal, id, updateRegion, status}})
-		if args.Wait && id != "" {
-			getter := func(ctx context.Context) (string, error) {
-				res, err := client.FromNetwork().SecurityGroups().Get(ctx, aruba.SecurityGroupRef(args.ProjectID, args.VPCID, id))
-				if err != nil {
-					return "", apiErrFromV2(err)
-				}
-				if res == nil || res.Raw() == nil || res.Raw().Status.State == nil {
-					return "", nil
-				}
-				return string(*res.Raw().Status.State), nil
-			}
-			if err := WaitUntilActive(ctx, getter, "Security group", args.SGID); err != nil {
-				return err
-			}
-		}
-	} else {
+	if updated == nil || updated.Raw() == nil {
 		fmt.Println(msgUpdatedAsync("Security group", args.SGID))
+		return nil
+	}
+	fmt.Printf("\n%s\n", msgUpdated("Security group", args.SGID))
+	printNetworkV2Summary(updated)
+	if args.Wait {
+		return waitNetworkV2(ctx, func(ctx context.Context) (*aruba.SecurityGroupV2, error) {
+			return client.FromNetworkV2().SecurityGroups().Get(ctx, ref)
+		}, "Security group", args.SGID)
 	}
 	return nil
 }
 
 // NetworkSecurityGroupDelete deletes a security group.
 func NetworkSecurityGroupDelete(ctx context.Context, client aruba.Client, args NetworkSecurityGroupDeleteArgs) error {
-	err := client.FromNetwork().SecurityGroups().Delete(ctx, aruba.SecurityGroupRef(args.ProjectID, args.VPCID, args.SGID))
-	if err != nil {
+	if err := client.FromNetworkV2().SecurityGroups().Delete(ctx, securityGroupRef(args.ProjectID, args.SGID)); err != nil {
 		return fmt.Errorf("deleting security group: %w", apiErrFromV2(err))
 	}
-
-	headers := []TableColumn{
-		{Header: "ID", Width: 26},
-		{Header: "STATUS", Width: 15},
-	}
-	status := "deleted"
-	result := struct {
-		ID     string `json:"id"`
-		Status string `json:"status"`
-	}{args.SGID, status}
-	PrintOutput(result, headers, [][]string{{args.SGID, status}})
+	fmt.Println(msgDeleted("Security group", args.SGID))
 	return nil
 }
 
-// NetworkSecurityGroupList lists security groups for a VPC.
+// NetworkSecurityGroupList lists the security groups of a project.
 func NetworkSecurityGroupList(ctx context.Context, client aruba.Client, args NetworkSecurityGroupListArgs) error {
-	list, err := client.FromNetwork().SecurityGroups().List(ctx, aruba.VPCRef(args.ProjectID, args.VPCID), args.CallOpts...)
+	list, err := client.FromNetworkV2().SecurityGroups().List(ctx, projectRef(args.ProjectID), args.CallOpts...)
 	if err != nil {
 		return fmt.Errorf("listing security groups: %w", apiErrFromV2(err))
 	}
-
 	if list == nil || len(list.Items()) == 0 {
-		fmt.Println("No security groups found.")
+		fmt.Println("No security groups found")
 		return nil
 	}
-	renderList(list, []ListColumn[*aruba.SecurityGroup]{
-		{TableColumn: TableColumn{Header: "NAME", Width: 30}, Value: func(sg *aruba.SecurityGroup) string {
-			if r := sg.Raw(); r != nil && r.Metadata.Name != nil {
-				return *r.Metadata.Name
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "ID", Width: 26}, Value: func(sg *aruba.SecurityGroup) string {
-			if r := sg.Raw(); r != nil && r.Metadata.ID != nil {
-				return *r.Metadata.ID
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "REGION", Width: 18}, Value: func(sg *aruba.SecurityGroup) string {
-			if r := sg.Raw(); r != nil && r.Metadata.LocationResponse != nil {
-				return string(r.Metadata.LocationResponse.Value)
-			}
-			return ""
-		}},
-		{TableColumn: TableColumn{Header: "STATUS", Width: 15}, Value: func(sg *aruba.SecurityGroup) string {
-			if r := sg.Raw(); r != nil && r.Status.State != nil {
-				return string(*r.Status.State)
-			}
-			return ""
-		}},
-	}, list.Items(), func(sg *aruba.SecurityGroup) bool { return sg.Raw() != nil })
+	renderList(list, networkV2Columns(
+		ListColumn[*aruba.SecurityGroupV2]{TableColumn: TableColumn{Header: "REGION", Width: 15}, Value: func(g *aruba.SecurityGroupV2) string { return string(g.Region()) }},
+	), list.Items(), func(g *aruba.SecurityGroupV2) bool { return g.Raw() != nil })
 	return nil
 }
 
@@ -682,9 +496,9 @@ func NetworkSecurityGroupList(ctx context.Context, client aruba.Client, args Net
 // Run wiring functions
 // =============================================================================
 
-// NetworkSecurityGroupCreateRun is the RunE wiring for security group create.
-func NetworkSecurityGroupCreateRun(cmd *cobra.Command, cobraArgs []string) error {
-	args, err := NewNetworkSecurityGroupCreateArgsFromCobraCommand(cmd, cobraArgs)
+// NetworkSecurityGroupCreateRun is the Cobra RunE handler for security group create.
+func NetworkSecurityGroupCreateRun(cmd *cobra.Command, _ []string) error {
+	args, err := NewNetworkSecurityGroupCreateArgsFromCobraCommand(cmd)
 	if err != nil {
 		return fmt.Errorf("checking args: %w", err)
 	}
@@ -703,7 +517,7 @@ func NetworkSecurityGroupCreateRun(cmd *cobra.Command, cobraArgs []string) error
 	return nil
 }
 
-// NetworkSecurityGroupGetRun is the RunE wiring for security group get.
+// NetworkSecurityGroupGetRun is the Cobra RunE handler for security group get.
 func NetworkSecurityGroupGetRun(cmd *cobra.Command, cobraArgs []string) error {
 	args, err := NewNetworkSecurityGroupGetArgsFromCobraCommand(cmd, cobraArgs)
 	if err != nil {
@@ -724,7 +538,7 @@ func NetworkSecurityGroupGetRun(cmd *cobra.Command, cobraArgs []string) error {
 	return nil
 }
 
-// NetworkSecurityGroupUpdateRun is the RunE wiring for security group update.
+// NetworkSecurityGroupUpdateRun is the Cobra RunE handler for security group update.
 func NetworkSecurityGroupUpdateRun(cmd *cobra.Command, cobraArgs []string) error {
 	args, err := NewNetworkSecurityGroupUpdateArgsFromCobraCommand(cmd, cobraArgs)
 	if err != nil {
@@ -745,7 +559,8 @@ func NetworkSecurityGroupUpdateRun(cmd *cobra.Command, cobraArgs []string) error
 	return nil
 }
 
-// NetworkSecurityGroupDeleteRun is the RunE wiring for security group delete.
+// NetworkSecurityGroupDeleteRun is the Cobra RunE handler for security group delete.
+// confirmDelete and --dry-run live here; the operation function is I/O-pure.
 func NetworkSecurityGroupDeleteRun(cmd *cobra.Command, cobraArgs []string) error {
 	args, err := NewNetworkSecurityGroupDeleteArgsFromCobraCommand(cmd, cobraArgs)
 	if err != nil {
@@ -771,8 +586,7 @@ func NetworkSecurityGroupDeleteRun(cmd *cobra.Command, cobraArgs []string) error
 	defer cancel()
 
 	if args.DryRun {
-		_, err = client.FromNetwork().SecurityGroups().Get(ctx, aruba.SecurityGroupRef(args.ProjectID, args.VPCID, args.SGID))
-		if err != nil {
+		if _, err := client.FromNetworkV2().SecurityGroups().Get(ctx, securityGroupRef(args.ProjectID, args.SGID)); err != nil {
 			return fmt.Errorf("dry-run: security group not found or inaccessible: %w", apiErrFromV2(err))
 		}
 		fmt.Println(msgDryRun("security group", args.SGID))
@@ -785,9 +599,9 @@ func NetworkSecurityGroupDeleteRun(cmd *cobra.Command, cobraArgs []string) error
 	return nil
 }
 
-// NetworkSecurityGroupListRun is the RunE wiring for security group list.
-func NetworkSecurityGroupListRun(cmd *cobra.Command, cobraArgs []string) error {
-	args, err := NewNetworkSecurityGroupListArgsFromCobraCommand(cmd, cobraArgs)
+// NetworkSecurityGroupListRun is the Cobra RunE handler for security group list.
+func NetworkSecurityGroupListRun(cmd *cobra.Command, _ []string) error {
+	args, err := NewNetworkSecurityGroupListArgsFromCobraCommand(cmd)
 	if err != nil {
 		return fmt.Errorf("checking args: %w", err)
 	}

@@ -277,35 +277,6 @@ func TestCompleteProjectID_NoClient(t *testing.T) {
 	}
 }
 
-// ─── completeElasticIPID ────────────────────────────────────────────────────
-
-func TestCompleteElasticIPID(t *testing.T) {
-	id, name := "eip-001", "my-eip"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/elasticIps", jsonResponse(200, types.ElasticIPListResponse{
-		Values: []types.ElasticIPResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeElasticIPID(makeProjectCmd("proj-123"), nil, "")
-	if len(completions) == 0 {
-		t.Errorf("expected completions, got none")
-	}
-}
-
-func TestCompleteElasticIPID_NoProjectID(t *testing.T) {
-	cleanup := withTempHomeDir(t)
-	defer cleanup()
-
-	comps, _ := completeElasticIPID(&cobra.Command{}, nil, "")
-	if comps != nil {
-		t.Errorf("expected nil completions, got %v", comps)
-	}
-}
-
 // ─── completeLoadBalancerID ─────────────────────────────────────────────────
 
 func TestCompleteLoadBalancerID(t *testing.T) {
@@ -332,87 +303,6 @@ func TestCompleteLoadBalancerID_NoProjectID(t *testing.T) {
 	comps, _ := completeLoadBalancerID(&cobra.Command{}, nil, "")
 	if comps != nil {
 		t.Errorf("expected nil completions, got %v", comps)
-	}
-}
-
-// ─── completeSecurityRuleID ─────────────────────────────────────────────────
-
-func TestCompleteSecurityRuleID_InsufficientArgs(t *testing.T) {
-	comps, _ := completeSecurityRuleID(&cobra.Command{}, []string{"vpc-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions with insufficient args, got %v", comps)
-	}
-}
-
-func TestCompleteSecurityRuleID(t *testing.T) {
-	id, name := "rule-001", "my-rule"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/securityGroups/sg-001/securityRules", jsonResponse(200, types.SecurityRuleListResponse{
-		Values: []types.SecurityRuleResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeSecurityRuleID(makeProjectCmd("proj-123"), []string{"vpc-001", "sg-001"}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected completions, got none")
-	}
-}
-
-// ─── completeVPCID ──────────────────────────────────────────────────────────
-
-func TestCompleteVPCID(t *testing.T) {
-	id, name := "vpc-001", "my-vpc"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCListResponse{
-		Values: []types.VPCResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeVPCID(makeProjectCmd("proj-123"), nil, "")
-	if len(completions) == 0 {
-		t.Errorf("expected completions, got none")
-	}
-}
-
-func TestCompleteVPCID_NoProjectID(t *testing.T) {
-	cleanup := withTempHomeDir(t)
-	defer cleanup()
-
-	comps, _ := completeVPCID(&cobra.Command{}, nil, "")
-	if comps != nil {
-		t.Errorf("expected nil completions, got %v", comps)
-	}
-}
-
-// ─── completeVPCPeeringRouteID ──────────────────────────────────────────────
-
-func TestCompleteVPCPeeringRouteID_InsufficientArgs(t *testing.T) {
-	comps, _ := completeVPCPeeringRouteID(&cobra.Command{}, []string{"vpc-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions with insufficient args, got %v", comps)
-	}
-}
-
-func TestCompleteVPCPeeringRouteID(t *testing.T) {
-	id, name := "route-001", "my-route"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/vpcPeerings/peer-001/vpcPeeringRoutes", jsonResponse(200, types.VPCPeeringRouteListResponse{
-		Values: []types.VPCPeeringRouteResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeVPCPeeringRouteID(makeProjectCmd("proj-123"), []string{"vpc-001", "peer-001"}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected completions, got none")
 	}
 }
 
@@ -686,31 +576,6 @@ func TestCompleteBlockStorageID_PrefixFilter(t *testing.T) {
 	}
 }
 
-// TestCompleteVPCID_PrefixFilter verifies prefix filtering in the network family.
-func TestCompleteVPCID_PrefixFilter(t *testing.T) {
-	vpc1, vpc2 := "vpc-alpha", "vpc-beta"
-	n1, n2 := "alpha-vpc", "beta-vpc"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCListResponse{
-		Values: []types.VPCResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &vpc1, Name: &n1}},
-			{Metadata: types.ResourceMetadataResponse{ID: &vpc2, Name: &n2}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeVPCID(makeProjectCmd("proj-123"), nil, "vpc-b")
-	if len(completions) != 1 {
-		t.Fatalf("prefix 'vpc-b': expected 1 completion, got %d: %v", len(completions), completions)
-	}
-	if completions[0][:8] != "vpc-beta" {
-		t.Errorf("expected completion starting with vpc-beta, got %q", completions[0])
-	}
-}
-
-// TestCompleteCloudServerID_PrefixNoMatch verifies that an unmatched prefix
-// returns an empty (not nil) slice.
 func TestCompleteCloudServerID_PrefixNoMatch(t *testing.T) {
 	csID, csName := "cs-001", "my-server"
 	srv := newArubaTestServer(t)
@@ -770,281 +635,6 @@ func TestCompleteKaaSID_APIError(t *testing.T) {
 	comps, _ := completeKaaSID(makeProjectCmd("proj-123"), nil, "")
 	if comps != nil {
 		t.Errorf("expected nil completions on API error, got %v", comps)
-	}
-}
-
-// ─── completeSubnetID ────────────────────────────────────────────────────────
-
-func TestCompleteSubnetID_NoArgs_DelegatesToVPCID(t *testing.T) {
-	id, name := "vpc-001", "my-vpc"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCListResponse{
-		Values: []types.VPCResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeSubnetID(makeProjectCmd("proj-123"), []string{}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected VPC IDs from delegation, got none")
-	}
-}
-
-func TestCompleteSubnetID_NoArgs_NoProjectID(t *testing.T) {
-	cleanup := withTempHomeDir(t)
-	defer cleanup()
-
-	comps, _ := completeSubnetID(&cobra.Command{}, []string{}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions without project-id, got %v", comps)
-	}
-}
-
-func TestCompleteSubnetID(t *testing.T) {
-	id, name := "sub-001", "my-subnet"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", jsonResponse(200, types.SubnetListResponse{
-		Values: []types.SubnetResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeSubnetID(makeProjectCmd("proj-123"), []string{"vpc-001"}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected completions, got none")
-	}
-}
-
-func TestCompleteSubnetID_NoProjectID(t *testing.T) {
-	cleanup := withTempHomeDir(t)
-	defer cleanup()
-
-	comps, _ := completeSubnetID(&cobra.Command{}, []string{"vpc-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions without project-id, got %v", comps)
-	}
-}
-
-func TestCompleteSubnetID_TooManyArgs(t *testing.T) {
-	comps, _ := completeSubnetID(&cobra.Command{}, []string{"vpc-001", "sub-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions with too many args, got %v", comps)
-	}
-}
-
-// ─── completeSecurityGroupID ─────────────────────────────────────────────────
-
-func TestCompleteSecurityGroupID_NoArgs_DelegatesToVPCID(t *testing.T) {
-	id, name := "vpc-001", "my-vpc"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCListResponse{
-		Values: []types.VPCResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeSecurityGroupID(makeProjectCmd("proj-123"), []string{}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected VPC IDs from delegation, got none")
-	}
-}
-
-func TestCompleteSecurityGroupID_NoArgs_NoProjectID(t *testing.T) {
-	cleanup := withTempHomeDir(t)
-	defer cleanup()
-
-	comps, _ := completeSecurityGroupID(&cobra.Command{}, []string{}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions without project-id, got %v", comps)
-	}
-}
-
-func TestCompleteSecurityGroupID(t *testing.T) {
-	id, name := "sg-001", "my-sg"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/securityGroups", jsonResponse(200, types.SecurityGroupListResponse{
-		Values: []types.SecurityGroupResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeSecurityGroupID(makeProjectCmd("proj-123"), []string{"vpc-001"}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected completions, got none")
-	}
-}
-
-func TestCompleteSecurityGroupID_NoProjectID(t *testing.T) {
-	cleanup := withTempHomeDir(t)
-	defer cleanup()
-
-	comps, _ := completeSecurityGroupID(&cobra.Command{}, []string{"vpc-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions without project-id, got %v", comps)
-	}
-}
-
-func TestCompleteSecurityGroupID_TooManyArgs(t *testing.T) {
-	comps, _ := completeSecurityGroupID(&cobra.Command{}, []string{"vpc-001", "sg-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions with too many args, got %v", comps)
-	}
-}
-
-// ─── completeVPCPeeringID ────────────────────────────────────────────────────
-
-func TestCompleteVPCPeeringID_NoArgs_DelegatesToVPCID(t *testing.T) {
-	id, name := "vpc-001", "my-vpc"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCListResponse{
-		Values: []types.VPCResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeVPCPeeringID(makeProjectCmd("proj-123"), []string{}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected VPC IDs from delegation, got none")
-	}
-}
-
-func TestCompleteVPCPeeringID_NoArgs_NoProjectID(t *testing.T) {
-	cleanup := withTempHomeDir(t)
-	defer cleanup()
-
-	comps, _ := completeVPCPeeringID(&cobra.Command{}, []string{}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions without project-id, got %v", comps)
-	}
-}
-
-func TestCompleteVPCPeeringID(t *testing.T) {
-	id, name := "peer-001", "my-peering"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/vpcPeerings", jsonResponse(200, types.VPCPeeringListResponse{
-		Values: []types.VPCPeeringResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeVPCPeeringID(makeProjectCmd("proj-123"), []string{"vpc-001"}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected completions, got none")
-	}
-}
-
-func TestCompleteVPCPeeringID_NoProjectID(t *testing.T) {
-	cleanup := withTempHomeDir(t)
-	defer cleanup()
-
-	comps, _ := completeVPCPeeringID(&cobra.Command{}, []string{"vpc-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions without project-id, got %v", comps)
-	}
-}
-
-func TestCompleteVPCPeeringID_TooManyArgs(t *testing.T) {
-	comps, _ := completeVPCPeeringID(&cobra.Command{}, []string{"vpc-001", "peer-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions with too many args, got %v", comps)
-	}
-}
-
-// ─── completeSecurityRuleID parent-slot fixes ────────────────────────────────
-
-func TestCompleteSecurityRuleID_NoArgs_DelegatesToVPCID(t *testing.T) {
-	id, name := "vpc-001", "my-vpc"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCListResponse{
-		Values: []types.VPCResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeSecurityRuleID(makeProjectCmd("proj-123"), []string{}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected VPC IDs from delegation, got none")
-	}
-}
-
-func TestCompleteSecurityRuleID_OneArg_DelegatesToSGID(t *testing.T) {
-	id, name := "sg-001", "my-sg"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/securityGroups", jsonResponse(200, types.SecurityGroupListResponse{
-		Values: []types.SecurityGroupResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeSecurityRuleID(makeProjectCmd("proj-123"), []string{"vpc-001"}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected SG IDs from delegation, got none")
-	}
-}
-
-func TestCompleteSecurityRuleID_TooManyArgs(t *testing.T) {
-	comps, _ := completeSecurityRuleID(&cobra.Command{}, []string{"vpc-001", "sg-001", "rule-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions with too many args, got %v", comps)
-	}
-}
-
-// ─── completeVPCPeeringRouteID parent-slot fixes ─────────────────────────────
-
-func TestCompleteVPCPeeringRouteID_NoArgs_DelegatesToVPCID(t *testing.T) {
-	id, name := "vpc-001", "my-vpc"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCListResponse{
-		Values: []types.VPCResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeVPCPeeringRouteID(makeProjectCmd("proj-123"), []string{}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected VPC IDs from delegation, got none")
-	}
-}
-
-func TestCompleteVPCPeeringRouteID_OneArg_DelegatesToPeeringID(t *testing.T) {
-	id, name := "peer-001", "my-peering"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/vpcPeerings", jsonResponse(200, types.VPCPeeringListResponse{
-		Values: []types.VPCPeeringResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeVPCPeeringRouteID(makeProjectCmd("proj-123"), []string{"vpc-001"}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected peering IDs from delegation, got none")
-	}
-}
-
-func TestCompleteVPCPeeringRouteID_TooManyArgs(t *testing.T) {
-	comps, _ := completeVPCPeeringRouteID(&cobra.Command{}, []string{"vpc-001", "peer-001", "route-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions with too many args, got %v", comps)
 	}
 }
 
@@ -1250,170 +840,6 @@ func TestCompleteVPNRouteID_TooManyArgs(t *testing.T) {
 	}
 }
 
-// ─── completeSubnetCreate ────────────────────────────────────────────────────
-
-func TestCompleteSubnetCreate_NoArgs_DelegatesToVPCID(t *testing.T) {
-	id, name := "vpc-001", "my-vpc"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCListResponse{
-		Values: []types.VPCResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeSubnetCreate(makeProjectCmd("proj-123"), []string{}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected VPC IDs, got none")
-	}
-}
-
-func TestCompleteSubnetCreate_WithArgs_ReturnsNil(t *testing.T) {
-	comps, _ := completeSubnetCreate(&cobra.Command{}, []string{"vpc-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions after vpc-id is provided, got %v", comps)
-	}
-}
-
-// ─── completeSecurityGroupCreate ─────────────────────────────────────────────
-
-func TestCompleteSecurityGroupCreate_NoArgs_DelegatesToVPCID(t *testing.T) {
-	id, name := "vpc-001", "my-vpc"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCListResponse{
-		Values: []types.VPCResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeSecurityGroupCreate(makeProjectCmd("proj-123"), []string{}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected VPC IDs, got none")
-	}
-}
-
-func TestCompleteSecurityGroupCreate_WithArgs_ReturnsNil(t *testing.T) {
-	comps, _ := completeSecurityGroupCreate(&cobra.Command{}, []string{"vpc-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions after vpc-id is provided, got %v", comps)
-	}
-}
-
-// ─── completeSecurityRuleCreate ──────────────────────────────────────────────
-
-func TestCompleteSecurityRuleCreate_NoArgs_DelegatesToVPCID(t *testing.T) {
-	id, name := "vpc-001", "my-vpc"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCListResponse{
-		Values: []types.VPCResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeSecurityRuleCreate(makeProjectCmd("proj-123"), []string{}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected VPC IDs, got none")
-	}
-}
-
-func TestCompleteSecurityRuleCreate_OneArg_DelegatesToSGID(t *testing.T) {
-	id, name := "sg-001", "my-sg"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/securityGroups", jsonResponse(200, types.SecurityGroupListResponse{
-		Values: []types.SecurityGroupResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeSecurityRuleCreate(makeProjectCmd("proj-123"), []string{"vpc-001"}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected SG IDs, got none")
-	}
-}
-
-func TestCompleteSecurityRuleCreate_TwoArgs_ReturnsNil(t *testing.T) {
-	comps, _ := completeSecurityRuleCreate(&cobra.Command{}, []string{"vpc-001", "sg-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions after sg-id is provided, got %v", comps)
-	}
-}
-
-// ─── completeVPCPeeringCreate ────────────────────────────────────────────────
-
-func TestCompleteVPCPeeringCreate_NoArgs_DelegatesToVPCID(t *testing.T) {
-	id, name := "vpc-001", "my-vpc"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCListResponse{
-		Values: []types.VPCResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeVPCPeeringCreate(makeProjectCmd("proj-123"), []string{}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected VPC IDs, got none")
-	}
-}
-
-func TestCompleteVPCPeeringCreate_WithArgs_ReturnsNil(t *testing.T) {
-	comps, _ := completeVPCPeeringCreate(&cobra.Command{}, []string{"vpc-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions after vpc-id is provided, got %v", comps)
-	}
-}
-
-// ─── completeVPCPeeringRouteCreate ───────────────────────────────────────────
-
-func TestCompleteVPCPeeringRouteCreate_NoArgs_DelegatesToVPCID(t *testing.T) {
-	id, name := "vpc-001", "my-vpc"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCListResponse{
-		Values: []types.VPCResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeVPCPeeringRouteCreate(makeProjectCmd("proj-123"), []string{}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected VPC IDs, got none")
-	}
-}
-
-func TestCompleteVPCPeeringRouteCreate_OneArg_DelegatesToPeeringID(t *testing.T) {
-	id, name := "peer-001", "my-peering"
-	srv := newArubaTestServer(t)
-	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/vpcPeerings", jsonResponse(200, types.VPCPeeringListResponse{
-		Values: []types.VPCPeeringResponse{
-			{Metadata: types.ResourceMetadataResponse{ID: &id, Name: &name}},
-		},
-	}))
-	setClientForTesting(srv.Client())
-	defer resetClientState()
-
-	completions, _ := completeVPCPeeringRouteCreate(makeProjectCmd("proj-123"), []string{"vpc-001"}, "")
-	if len(completions) == 0 {
-		t.Errorf("expected peering IDs, got none")
-	}
-}
-
-func TestCompleteVPCPeeringRouteCreate_TwoArgs_ReturnsNil(t *testing.T) {
-	comps, _ := completeVPCPeeringRouteCreate(&cobra.Command{}, []string{"vpc-001", "peer-001"}, "")
-	if comps != nil {
-		t.Errorf("expected nil completions after peering-id is provided, got %v", comps)
-	}
-}
-
 // ─── completeVPNRouteCreate ──────────────────────────────────────────────────
 
 func TestCompleteVPNRouteCreate_NoArgs_DelegatesToVPNTunnelID(t *testing.T) {
@@ -1489,5 +915,223 @@ func TestCompleteDBaaSUserCreate_WithArgs_ReturnsNil(t *testing.T) {
 	comps, _ := completeDBaaSUserCreate(&cobra.Command{}, []string{"dbaas-001"}, "")
 	if comps != nil {
 		t.Errorf("expected nil completions after dbaas-id is provided, got %v", comps)
+	}
+}
+
+// ─── Network V2 completion ───────────────────────────────────────────────────
+
+// v2Meta builds the metadata of a Network V2 list item.
+func v2Meta(id, name string) types.ResourceMetadataResponse {
+	return types.ResourceMetadataResponse{ID: &id, Name: &name}
+}
+
+func TestCompleteVPCID(t *testing.T) {
+	srv := newArubaTestServer(t)
+	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCV2ListResponse{
+		Values: []types.VPCV2Response{{Metadata: v2Meta("vpc-001", "my-vpc")}},
+	}))
+	setClientForTesting(srv.Client())
+	defer resetClientState()
+
+	completions, _ := completeVPCID(makeProjectCmd("proj-123"), nil, "")
+	if len(completions) != 1 || completions[0] != "vpc-001\tmy-vpc" {
+		t.Errorf("unexpected completions: %v", completions)
+	}
+}
+
+func TestCompleteVPCID_NoProjectID(t *testing.T) {
+	cleanup := withTempHomeDir(t)
+	defer cleanup()
+
+	comps, _ := completeVPCID(&cobra.Command{}, nil, "")
+	if comps != nil {
+		t.Errorf("expected nil completions, got %v", comps)
+	}
+}
+
+func TestCompleteVPCID_APIError(t *testing.T) {
+	srv := newArubaTestServer(t)
+	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", errorResponse(500, "Internal Server Error", "boom"))
+	setClientForTesting(srv.Client())
+	defer resetClientState()
+
+	comps, _ := completeVPCID(makeProjectCmd("proj-123"), nil, "")
+	if comps != nil {
+		t.Errorf("expected nil completions on API error, got %v", comps)
+	}
+}
+
+// TestCompleteVPCID_PrefixFilter verifies prefix filtering in the network family.
+func TestCompleteVPCID_PrefixFilter(t *testing.T) {
+	srv := newArubaTestServer(t)
+	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCV2ListResponse{
+		Values: []types.VPCV2Response{
+			{Metadata: v2Meta("vpc-alpha", "alpha-vpc")},
+			{Metadata: v2Meta("vpc-beta", "beta-vpc")},
+		},
+	}))
+	setClientForTesting(srv.Client())
+	defer resetClientState()
+
+	completions, _ := completeVPCID(makeProjectCmd("proj-123"), nil, "vpc-b")
+	if len(completions) != 1 {
+		t.Fatalf("prefix 'vpc-b': expected 1 completion, got %d: %v", len(completions), completions)
+	}
+	if completions[0][:8] != "vpc-beta" {
+		t.Errorf("expected completion starting with vpc-beta, got %q", completions[0])
+	}
+}
+
+func TestCompleteSubnetID(t *testing.T) {
+	srv := newArubaTestServer(t)
+	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCV2ListResponse{
+		Values: []types.VPCV2Response{{Metadata: v2Meta("vpc-001", "my-vpc")}},
+	}))
+	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/subnets", jsonResponse(200, types.SubnetV2ListResponse{
+		Values: []types.SubnetV2Response{{Metadata: v2Meta("sub-001", "my-subnet")}},
+	}))
+	setClientForTesting(srv.Client())
+	defer resetClientState()
+
+	cmd := makeProjectCmd("proj-123")
+	if comps, _ := completeSubnetID(cmd, nil, ""); len(comps) != 1 || comps[0] != "vpc-001\tmy-vpc" {
+		t.Errorf("slot 1 should complete VPCs, got %v", comps)
+	}
+	if comps, _ := completeSubnetID(cmd, []string{"vpc-001"}, ""); len(comps) != 1 || comps[0] != "sub-001\tmy-subnet" {
+		t.Errorf("slot 2 should complete subnets, got %v", comps)
+	}
+	if comps, _ := completeSubnetID(cmd, []string{"vpc-001", "sub-001"}, ""); comps != nil {
+		t.Errorf("slot 3 should be empty, got %v", comps)
+	}
+	if comps, _ := completeSubnetCreate(cmd, []string{"vpc-001"}, ""); comps != nil {
+		t.Errorf("create slot 2 should be empty, got %v", comps)
+	}
+}
+
+func TestCompleteRouterAndInternetGatewayID(t *testing.T) {
+	srv := newArubaTestServer(t)
+	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs", jsonResponse(200, types.VPCV2ListResponse{
+		Values: []types.VPCV2Response{{Metadata: v2Meta("vpc-001", "my-vpc")}},
+	}))
+	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/routers", jsonResponse(200, types.RouterV2ListResponse{
+		Values: []types.RouterV2Response{{Metadata: v2Meta("rt-001", "my-router")}},
+	}))
+	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcs/vpc-001/routers/rt-001/internetGateways", jsonResponse(200, types.InternetGatewayV2ListResponse{
+		Values: []types.InternetGatewayV2Response{{Metadata: v2Meta("igw-001", "my-igw")}},
+	}))
+	setClientForTesting(srv.Client())
+	defer resetClientState()
+
+	cmd := makeProjectCmd("proj-123")
+	if comps, _ := completeRouterID(cmd, []string{"vpc-001"}, ""); len(comps) != 1 || comps[0] != "rt-001\tmy-router" {
+		t.Errorf("router slot should complete routers, got %v", comps)
+	}
+	if comps, _ := completeRouterCreate(cmd, nil, ""); len(comps) != 1 {
+		t.Errorf("router create slot 1 should complete VPCs, got %v", comps)
+	}
+	if comps, _ := completeRouterCreate(cmd, []string{"vpc-001"}, ""); comps != nil {
+		t.Errorf("router create slot 2 should be empty, got %v", comps)
+	}
+	if comps, _ := completeInternetGatewayID(cmd, []string{"vpc-001"}, ""); len(comps) != 1 || comps[0] != "rt-001\tmy-router" {
+		t.Errorf("gateway slot 2 should complete routers, got %v", comps)
+	}
+	if comps, _ := completeInternetGatewayID(cmd, []string{"vpc-001", "rt-001"}, ""); len(comps) != 1 || comps[0] != "igw-001\tmy-igw" {
+		t.Errorf("gateway slot 3 should complete gateways, got %v", comps)
+	}
+	if comps, _ := completeInternetGatewayID(cmd, []string{"vpc-001", "rt-001", "igw-001"}, ""); comps != nil {
+		t.Errorf("gateway slot 4 should be empty, got %v", comps)
+	}
+	if comps, _ := completeRouterID(cmd, []string{"vpc-001", "rt-001"}, ""); comps != nil {
+		t.Errorf("router slot 3 should be empty, got %v", comps)
+	}
+}
+
+func TestCompleteSecurityGroupAndRuleID(t *testing.T) {
+	srv := newArubaTestServer(t)
+	srv.OnGet("/projects/proj-123/providers/Aruba.Network/securityGroups", jsonResponse(200, types.SecurityGroupV2ListResponse{
+		Values: []types.SecurityGroupV2Response{{Metadata: v2Meta("sg-001", "my-sg")}},
+	}))
+	srv.OnGet("/projects/proj-123/providers/Aruba.Network/securityGroups/sg-001/securityRules", jsonResponse(200, types.SecurityRuleV2ListResponse{
+		Values: []types.SecurityRuleV2Response{{Metadata: v2Meta("rule-001", "my-rule")}},
+	}))
+	setClientForTesting(srv.Client())
+	defer resetClientState()
+
+	cmd := makeProjectCmd("proj-123")
+	if comps, _ := completeSecurityGroupID(cmd, nil, ""); len(comps) != 1 || comps[0] != "sg-001\tmy-sg" {
+		t.Errorf("expected security groups, got %v", comps)
+	}
+	if comps, _ := completeSecurityGroupID(cmd, []string{"sg-001"}, ""); comps != nil {
+		t.Errorf("security group slot 2 should be empty, got %v", comps)
+	}
+	if comps, _ := completeSecurityRuleCreate(cmd, nil, ""); len(comps) != 1 {
+		t.Errorf("rule create slot 1 should complete security groups, got %v", comps)
+	}
+	if comps, _ := completeSecurityRuleCreate(cmd, []string{"sg-001"}, ""); comps != nil {
+		t.Errorf("rule create slot 2 should be empty, got %v", comps)
+	}
+	if comps, _ := completeSecurityRuleID(cmd, []string{"sg-001"}, ""); len(comps) != 1 || comps[0] != "rule-001\tmy-rule" {
+		t.Errorf("expected rules, got %v", comps)
+	}
+	if comps, _ := completeSecurityRuleID(cmd, []string{"sg-001", "rule-001"}, ""); comps != nil {
+		t.Errorf("rule slot 3 should be empty, got %v", comps)
+	}
+}
+
+func TestCompleteProjectScopedNetworkV2IDs(t *testing.T) {
+	srv := newArubaTestServer(t)
+	srv.OnGet("/projects/proj-123/providers/Aruba.Network/elasticIps", jsonResponse(200, types.ElasticIPV2ListResponse{
+		Values: []types.ElasticIPV2Response{{Metadata: v2Meta("eip-001", "my-eip")}},
+	}))
+	srv.OnGet("/projects/proj-123/providers/Aruba.Network/networkInterfaces", jsonResponse(200, types.NetworkInterfaceV2ListResponse{
+		Values: []types.NetworkInterfaceV2Response{{Metadata: v2Meta("nic-001", "my-nic")}},
+	}))
+	srv.OnGet("/projects/proj-123/providers/Aruba.Network/vpcPeerings", jsonResponse(200, types.VPCPeeringV2ListResponse{
+		Values: []types.VPCPeeringV2Response{{Metadata: v2Meta("peer-001", "my-peering")}},
+	}))
+	setClientForTesting(srv.Client())
+	defer resetClientState()
+
+	cmd := makeProjectCmd("proj-123")
+	for name, complete := range map[string]func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective){
+		"elasticip":        completeElasticIPID,
+		"networkinterface": completeNetworkInterfaceID,
+		"vpcpeering":       completeVPCPeeringID,
+	} {
+		if comps, _ := complete(cmd, nil, ""); len(comps) != 1 {
+			t.Errorf("%s: expected 1 completion, got %v", name, comps)
+		}
+		if comps, _ := complete(cmd, []string{"x"}, ""); comps != nil {
+			t.Errorf("%s: slot 2 should be empty, got %v", name, comps)
+		}
+	}
+}
+
+func TestCompleteNetworkV2_NoProjectID(t *testing.T) {
+	cleanup := withTempHomeDir(t)
+	defer cleanup()
+
+	for name, complete := range map[string]func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective){
+		"subnet":           completeSubnetID,
+		"router":           completeRouterID,
+		"internetgateway":  completeInternetGatewayID,
+		"securitygroup":    completeSecurityGroupID,
+		"securityrule":     completeSecurityRuleID,
+		"elasticip":        completeElasticIPID,
+		"networkinterface": completeNetworkInterfaceID,
+		"vpcpeering":       completeVPCPeeringID,
+	} {
+		if comps, _ := complete(&cobra.Command{}, nil, ""); comps != nil {
+			t.Errorf("%s: expected nil completions without project, got %v", name, comps)
+		}
+	}
+	if comps, _ := completeSubnetID(&cobra.Command{}, []string{"vpc-001"}, ""); comps != nil {
+		t.Errorf("subnet slot 2 without project: got %v", comps)
+	}
+	if comps, _ := completeInternetGatewayID(&cobra.Command{}, []string{"vpc-001", "rt-001"}, ""); comps != nil {
+		t.Errorf("gateway slot 3 without project: got %v", comps)
+	}
+	if comps, _ := completeSecurityRuleID(&cobra.Command{}, []string{"sg-001"}, ""); comps != nil {
+		t.Errorf("rule slot 2 without project: got %v", comps)
 	}
 }

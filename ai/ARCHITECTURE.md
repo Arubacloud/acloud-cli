@@ -143,22 +143,35 @@ list, err := client.FromStorage().Restores().List(ctx, backupRef(projectID, back
 
 All four storage wrappers' `Raw()` returns the **full** typed response (e.g. `*types.StorageBackupResponse`). `*aruba.Project` also has `RawJSON()/RawYAML()` since v1.0.0, so `RawHTTP()` re-parse is no longer needed anywhere.
 
-**Multi-level nested Refs (network family)** — VPC-scoped resources (Subnet,
-SecurityGroup, VPCPeering) require 3-segment Refs; deeper resources (SecurityRule,
-VPCPeeringRoute, VPNRoute) require 4-segment Refs encoding the full ancestry. The
-path-segment casing matters: `subnets`, `securityGroups`, `securityRules`,
-`loadBalancers`, `keyPairs` are camelCase; `vpcPeerings`, `vpcPeeringRoutes`,
-`vpnTunnels`, `vpnRoutes`, `elasticIps` are also camelCase (matches
-`internal/clients/network/path.go`, which is `internal/` and not importable).
-Each file declares a file-local `<resource>Ref` helper and reuses the parent Ref
-helper from the sibling file where it is defined once:
+**Network V2 (network family)** — `vpc`, `subnet`, `router`, `internetgateway`,
+`networkinterface`, `securitygroup`, `securityrule`, `elasticip` and `vpcpeering`
+use `client.FromNetworkV2()` (the SDK adds `api-version=2.0`). Network V1 is
+served by acloud 1.x; `vpntunnel`, `vpnroute` and `loadbalancer` still use
+`client.FromNetwork()`. Shared helpers live in `network.go`: `networkV2Path`,
+`networkV2View`/`newNetworkV2View`, `networkV2Columns`, `waitNetworkV2`,
+`completeNetworkV2IDs`, `validateNetworkV2Name/Region/BillingPeriod`.
+Updates are GET + modify + PUT of the full body, so fields the user does not
+pass are sent back unchanged (an Elastic IP keeps its association unless
+`--network-interface-id` or `--disassociate` is given). Names are immutable
+in V2 except for security groups, so only `securitygroup update` has
+`--name`. Completion cache keys
+carry a `2` suffix (`vpc2`, `subnet2`, ...) so V1 entries cached by acloud 1.x
+are never offered.
+
+Parents are positional arguments; the Ref helpers encode the V2 hierarchy:
 
 | Helper | Defined in | URI template |
 |---|---|---|
 | `vpcRef(pid, vid)` | `network.vpc.go` | `/projects/<pid>/providers/Aruba.Network/vpcs/<vid>` |
-| `securityGroupRef(pid, vid, sgid)` | `network.securitygroup.go` | `…/vpcs/<vid>/securityGroups/<sgid>` |
-| `vpcPeeringRef(pid, vid, peerid)` | `network.vpcpeering.go` | `…/vpcs/<vid>/vpcPeerings/<peerid>` |
-| `vpnTunnelRef(pid, tid)` | `network.vpntunnel.go` | `…/vpnTunnels/<tid>` |
+| `subnetRef(pid, vid, sid)` | `network.subnet.go` | `…/vpcs/<vid>/subnets/<sid>` |
+| `routerRef(pid, vid, rid)` | `network.router.go` | `…/vpcs/<vid>/routers/<rid>` |
+| `internetGatewayRef(pid, vid, rid, gid)` | `network.internetgateway.go` | `…/vpcs/<vid>/routers/<rid>/internetGateways/<gid>` |
+| `networkInterfaceRef(pid, nid)` | `network.networkinterface.go` | `…/networkInterfaces/<nid>` |
+| `securityGroupRef(pid, sgid)` | `network.securitygroup.go` | `…/securityGroups/<sgid>` (project scoped) |
+| `securityRuleRef(pid, sgid, rid)` | `network.securityrule.go` | `…/securityGroups/<sgid>/securityRules/<rid>` |
+| `elasticIPRef(pid, eid)` | `network.elasticip.go` | `…/elasticIps/<eid>` |
+| `vpcPeeringRef(pid, id)` | `network.vpcpeering.go` | `…/vpcPeerings/<id>` (project scoped) |
+| `vpnTunnelRef(pid, tid)` | `network.vpntunnel.go` | `…/vpnTunnels/<tid>` (Network V1) |
 
 **Read-only sub-client** — `LoadBalancersClient` exposes only `List` and `Get`.
 There is no `NewLoadBalancer()` factory and no Create/Update/Delete. The
